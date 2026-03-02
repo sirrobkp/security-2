@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "423372568952",
+    "project_id": "polis-ce2cb",
+    "storage_bucket": "polis-ce2cb.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:423372568952:android:c1ed16b2826160077c308d",
+        "android_client_info": {
+          "package_name": "com.example.securevision_flutter"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDB1ea1vGht1gnddHy5M4S9qRc-tBKliaU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

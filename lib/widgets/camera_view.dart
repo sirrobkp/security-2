@@ -1,14 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
+import 'motion_overlay.dart';
 
 class CameraView extends StatelessWidget {
   final bool isConnected;
   final CameraController? cameraController;
+  final bool isMotionDetected;
+  final double motionIntensity;
+  final Widget? overlayWidget;
 
   const CameraView({
     super.key,
     required this.isConnected,
     this.cameraController,
+    this.isMotionDetected = false,
+    this.motionIntensity = 0.0,
+    this.overlayWidget,
   });
 
   @override
@@ -61,7 +68,7 @@ class CameraView extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'Configure your RTSP camera in settings',
+              'Connect your camera in settings',
               style: TextStyle(
                 color: Colors.white.withOpacity(0.4),
                 fontSize: 14,
@@ -112,6 +119,15 @@ class CameraView extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             CameraPreview(cameraController!),
+            
+            // Motion Detection Overlay
+            MotionOverlay(
+              isMotionDetected: isMotionDetected,
+              motionIntensity: motionIntensity,
+            ),
+            
+            // Custom Overlay (for detection boxes, etc.)
+            if (overlayWidget != null) overlayWidget!,
             
             // Gradient Overlay
             Container(
@@ -165,6 +181,45 @@ class CameraView extends StatelessWidget {
                 ),
               ),
             ),
+            
+            // Street Mode Indicator
+            // if (isConnected)
+            //   Positioned(
+            //     top: 16,
+            //     right: 16,
+            //     child: Container(
+            //       padding: const EdgeInsets.symmetric(
+            //         horizontal: 12,
+            //         vertical: 8,
+            //       ),
+            //       decoration: BoxDecoration(
+            //         color: Colors.black.withOpacity(0.6),
+            //         borderRadius: BorderRadius.circular(20),
+            //         border: Border.all(
+            //           color: Colors.blue.withOpacity(0.3),
+            //         ),
+            //       ),
+            //       child: Row(
+            //         mainAxisSize: MainAxisSize.min,
+            //         children: [
+            //           Icon(
+            //             Icons.sensors,
+            //             color: Colors.blue,
+            //             size: 14,
+            //           ),
+            //           const SizedBox(width: 4),
+            //           const Text(
+            //             'STREET MODE',
+            //             style: TextStyle(
+            //               color: Colors.white,
+            //               fontSize: 10,
+            //               fontWeight: FontWeight.w600,
+            //             ),
+            //           ),
+            //         ],
+            //       ),
+            //     ),
+            //   ),
             
             // Controls
             Positioned(

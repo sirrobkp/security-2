@@ -26,6 +26,11 @@ dependencies:
   tflite_flutter: ^0.12.1
   image: ^4.1.7
   
+  flutter_sound: ^9.2.13
+  audioplayers: ^5.2.0
+  intl: ^0.18.1
+  sensors_plus: ^4.0.0
+
   # Networking
   http: ^1.2.0
   dio: ^5.4.0
@@ -47,6 +52,26 @@ dependencies:
   # RTSP Stream
   flutter_vlc_player: ^7.4.0
 
+  video_player: ^2.8.1
+  file_picker: ^8.1.7
+  
+  # Authentication & Backend
+  firebase_core: ^2.15.0
+  firebase_auth: ^4.7.0
+  cloud_firestore: ^4.8.0
+  firebase_storage: ^11.6.0
+  
+  
+  # UI Enhancements
+  google_sign_in: ^6.1.5
+  flutter_facebook_auth: ^6.0.4
+  local_auth: ^2.1.7
+  
+
+  
+  # State Management
+  flutter_secure_storage: ^9.0.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -58,3 +83,4 @@ flutter:
   assets:
     - assets/models/
     - assets/images/
+    - assets/icons/logo.svg

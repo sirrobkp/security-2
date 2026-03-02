@@ -57,7 +57,7 @@ class _PhoneNumberManagerState extends State<PhoneNumberManager> {
                   ),
                   const SizedBox(width: 12),
                   const Text(
-                    'WhatsApp Numbers',
+                    'Emergency Contacts',
                     style: TextStyle(
                       color: Colors.white,
                       fontSize: 16,
