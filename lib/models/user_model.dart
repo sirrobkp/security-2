@@ -3,9 +3,9 @@ import 'package:securevision_flutter/models/phone_number.dart';
 class UserModel {
   final String uid;
   final String email;
-  final String? displayName;
-  final String? photoURL;
-  final String? phoneNumber;
+  final String? displayName;  // Made nullable
+  final String? photoURL;      // Made nullable
+  final String? phoneNumber;   // Made nullable
   final bool isSubscribed;
   final DateTime? subscriptionExpiry;
   final List<PhoneNumber> emergencyContacts;
@@ -37,11 +37,11 @@ class UserModel {
 
   factory UserModel.fromJson(Map<String, dynamic> json) {
     return UserModel(
-      uid: json['uid'],
-      email: json['email'],
-      displayName: json['displayName'],
-      photoURL: json['photoURL'],
-      phoneNumber: json['phoneNumber'],
+      uid: json['uid'] ?? '',
+      email: json['email'] ?? '',
+      displayName: json['displayName'], // Can be null
+      photoURL: json['photoURL'],       // Can be null
+      phoneNumber: json['phoneNumber'], // Can be null
       isSubscribed: json['isSubscribed'] ?? false,
       subscriptionExpiry: json['subscriptionExpiry'] != null
           ? DateTime.parse(json['subscriptionExpiry'])

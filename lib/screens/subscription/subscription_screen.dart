@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:securevision_flutter/models/subscription_model.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/subscription_provider.dart';
@@ -12,18 +13,20 @@ class SubscriptionScreen extends StatelessWidget {
     BuildContext context,
     AuthProvider authProvider,
     SubscriptionProvider subscriptionProvider,
+    SubscriptionTier tier,
   ) async {
-    // For development/demo: Use simulated payment
-    final success = await subscriptionProvider.simulatePayment(
+    final success = await subscriptionProvider.processPayment(
       authProvider: authProvider,
+      tier: tier,
+      paymentMethod: "Mobile Money" // Pass the tier
     );
 
     if (success && context.mounted) {
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Subscription activated successfully! (Demo Mode)'),
-          backgroundColor: Color(0xFF22c55e),
+        SnackBar(
+          content: Text('${tier.toString().split('.').last} subscription activated!'),
+          backgroundColor: const Color(0xFF22c55e),
         ),
       );
     }
@@ -106,7 +109,9 @@ class SubscriptionScreen extends StatelessWidget {
                         context,
                         authProvider,
                         subscriptionProvider,
+                        SubscriptionTier.basic, // Pass the tier
                       ),
+
                     ),
                     const SizedBox(height: 16),
 

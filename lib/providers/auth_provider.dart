@@ -1,5 +1,5 @@
-import 'dart:io';
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -20,14 +20,14 @@ class AuthProvider extends ChangeNotifier {
 
   UserModel? _currentUser;
   bool _isLoading = false;
+  bool _isAuthenticated = false;
   String? _errorMessage;
 
   // Getters
   UserModel? get currentUser => _currentUser;
   bool get isLoading => _isLoading;
+  bool get isAuthenticated => _isAuthenticated;
   String? get errorMessage => _errorMessage;
-  bool get isAuthenticated => _currentUser != null;
-  bool get isSubscribed => _currentUser?.isSubscribed ?? false;
 
   // Clear error
   void clearError() {
@@ -35,188 +35,295 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Add this flag to track if we've attempted recovery
-  bool _recoveryAttempted = false;
+  Future<void> refreshUserData() async {
+    final user = _auth.currentUser;
+    if (user != null) {
+      await _loadUserData(user.uid);
+    }
+  }
 
-  Timer? _authStateDebounceTimer;
-  bool _isAuthCheckInProgress = false;
-  DateTime? _lastAuthCheck;
-  static const Duration authCheckCooldown = Duration(seconds: 2);
-
-  // Initialize auth state - WITH DEBOUNCING
+  // Initialize auth state
   Future<void> checkAuthState() async {
-    // Prevent multiple rapid checks
-    if (_isAuthCheckInProgress) {
-      print('⏳ Auth check already in progress, skipping...');
-      return;
-    }
-    
-    // Add cooldown to prevent rapid flipping
-    if (_lastAuthCheck != null && 
-        DateTime.now().difference(_lastAuthCheck!) < authCheckCooldown) {
-      print('⏱️ Auth check cooldown, skipping...');
-      return;
-    }
-    
-    _isAuthCheckInProgress = true;
-    _lastAuthCheck = DateTime.now();
-    
+    _isLoading = true;
+    notifyListeners();
+
     try {
-      print('🔐 ===== CHECKING AUTH STATE =====');
-      
+      print('🔐 Checking auth state...');
       final user = _auth.currentUser;
-      print('📱 Firebase currentUser: ${user?.uid ?? 'null'}');
       
       if (user != null) {
-        print('✅ Found Firebase user: ${user.uid}');
-        
-        // Try to load user data
+        print('✅ Found user: ${user.uid}');
+        print('📧 Email: ${user.email}');
+        print('👤 DisplayName: ${user.displayName}');
         await _loadUserData(user.uid);
-        
-        // If we have a user but no Firestore data, create temporary user from Auth
-        if (_currentUser == null) {
-          print('⚠️ Creating temporary user from Auth data');
-          _currentUser = UserModel(
-            uid: user.uid,
-            email: user.email ?? '',
-            displayName: user.displayName ?? 'User',
-            isSubscribed: false,
-            emergencyContacts: [],
-          );
-        }
       } else {
-        print('❌ No Firebase user found');
+        print('❌ No user found');
         _currentUser = null;
+        _isAuthenticated = false;
       }
     } catch (e) {
       print('❌ Auth check error: $e');
-      // Don't null out user on error - keep existing state if any
+      _currentUser = null;
+      _isAuthenticated = false;
     } finally {
-      _isAuthCheckInProgress = false;
+      _isLoading = false;
       notifyListeners();
-      print('🔓 Auth check complete - isAuthenticated: $isAuthenticated');
     }
   }
 
-  // Load user data from Firestore - WITH ERROR TOLERANCE
+  // Load user data from Firestore
   Future<void> _loadUserData(String uid) async {
     try {
-      print('📦 Loading user data for: $uid');
+      print('📦 Loading user data from Firestore for: $uid');
       
-      final doc = await _firestore.collection('users').doc(uid).get();
+      final doc = await _firestore
+          .collection('users')
+          .doc(uid)
+          .get(const GetOptions(source: Source.server));
       
       if (doc.exists) {
-        final data = doc.data();
-        _currentUser = UserModel.fromJson(data!);
-        print('✅ User loaded: ${_currentUser?.displayName}');
+        final data = doc.data()!;
+        print('📊 Firestore data found: $data');
+        
+        _currentUser = UserModel(
+          uid: data['uid'] ?? uid,
+          email: data['email'] ?? '',
+          displayName: data['displayName'],
+          photoURL: data['photoURL'],
+          phoneNumber: data['phoneNumber'],
+          isSubscribed: data['isSubscribed'] ?? false,
+          subscriptionExpiry: data['subscriptionExpiry'] != null
+              ? DateTime.tryParse(data['subscriptionExpiry'])
+              : null,
+          emergencyContacts: (data['emergencyContacts'] as List? ?? [])
+              .map((e) => PhoneNumber.fromJson(e as Map<String, dynamic>))
+              .where((e) => e.id.isNotEmpty)
+              .toList(),
+          settings: data['settings'] ?? {},
+        );
+        print('✅ User loaded from Firestore: ${_currentUser?.displayName ?? 'No name'}');
+        _isAuthenticated = true;
       } else {
-        print('⚠️ No user document found');
-        // Don't set _currentUser to null here - let calling method handle it
+        print('⚠️ No Firestore document found for user');
+        
+        // Try to create from Auth data
+        final user = _auth.currentUser;
+        if (user != null) {
+          print('🔄 Creating Firestore document from Auth data');
+          print('📧 Auth email: ${user.email}');
+          print('👤 Auth displayName: ${user.displayName}');
+          
+          final newUser = UserModel(
+            uid: uid,
+            email: user.email ?? '',
+            displayName: user.displayName,
+            photoURL: null,
+            phoneNumber: null,
+            isSubscribed: false,
+            subscriptionExpiry: null,
+            emergencyContacts: [],
+            settings: {},
+          );
+          
+          // Save to Firestore
+          await _firestore
+              .collection('users')
+              .doc(uid)
+              .set(newUser.toJson());
+          
+          _currentUser = newUser;
+          _isAuthenticated = true;
+          print('✅ Created Firestore document from Auth');
+        } else {
+          _currentUser = null;
+          _isAuthenticated = false;
+        }
       }
     } catch (e) {
       print('❌ Error loading user data: $e');
-      // Don't throw - just log and continue
-      // User will be created from Auth data in checkAuthState
+      
+      // Pigeon error recovery - try to get user from Auth
+      final user = _auth.currentUser;
+      if (user != null && user.uid == uid) {
+        print('⚠️ Using Auth data as fallback');
+        _currentUser = UserModel(
+          uid: uid,
+          email: user.email ?? '',
+          displayName: user.displayName,
+          photoURL: null,
+          phoneNumber: null,
+          isSubscribed: false,
+          subscriptionExpiry: null,
+          emergencyContacts: [],
+          settings: {},
+        );
+        _isAuthenticated = true;
+      }
     }
   }
 
-
-  // Update subscription status
-  Future<void> _updateSubscriptionStatus(String uid, bool isSubscribed) async {
-    await _firestore.collection('users').doc(uid).update({
-      'isSubscribed': isSubscribed,
-    });
-    if (_currentUser != null) {
-      _currentUser = UserModel(
-        uid: _currentUser!.uid,
-        email: _currentUser!.email,
-        displayName: _currentUser!.displayName,
-        photoURL: _currentUser!.photoURL,
-        phoneNumber: _currentUser!.phoneNumber,
-        isSubscribed: isSubscribed,
-        subscriptionExpiry: null,
-        emergencyContacts: _currentUser!.emergencyContacts,
-        settings: _currentUser!.settings,
-      );
-    }
-  }
-
-  // Sign Up with Email/Password - VERIFIED VERSION
+  // Sign Up - FIXED VERSION with proper Firestore saving
   Future<bool> signUp({
     required String email,
     required String password,
     required String displayName,
   }) async {
+    if (_isLoading) return false;
+    
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
       print('📝 ===== SIGNING UP =====');
+      print('📧 Email: $email');
+      print('👤 Display Name: $displayName');
       
-      // Create Auth user
+      // Step 1: Create user in Firebase Auth
       final userCredential = await _auth.createUserWithEmailAndPassword(
         email: email,
         password: password,
       );
       print('✅ Auth user created: ${userCredential.user?.uid}');
 
-      // Update display name
+      // Step 2: Update display name in Auth
       await userCredential.user?.updateDisplayName(displayName);
+      print('✅ Auth display name updated');
       
-      // Create Firestore document with verification
-      // In your signUp method, after creating the user
+      // Step 3: Wait for Auth to propagate
+      await Future.delayed(const Duration(milliseconds: 1000));
+      
+      // Step 4: Get updated user
+      final updatedUser = _auth.currentUser;
+      print('📱 Current Auth user: ${updatedUser?.uid}');
+      print('📧 Auth email: ${updatedUser?.email}');
+      print('👤 Auth displayName: ${updatedUser?.displayName}');
+
+      // Step 5: Create UserModel
       final newUser = UserModel(
         uid: userCredential.user!.uid,
         email: email,
-        displayName: displayName.isNotEmpty ? displayName : 'User', // Ensure not empty
+        displayName: displayName,
+        photoURL: null,
+        phoneNumber: null,
         isSubscribed: false,
+        subscriptionExpiry: null,
         emergencyContacts: [],
+        settings: {},
       );
+      
+      print('📝 UserModel created:');
+      print('   UID: ${newUser.uid}');
+      print('   Email: ${newUser.email}');
+      print('   DisplayName: ${newUser.displayName}');
 
-      // Try to write to Firestore with retry
+      // Step 6: Save to Firestore with retry
       bool firestoreSuccess = false;
       for (int i = 0; i < 3; i++) {
         try {
+          print('📤 Attempt ${i + 1} to save to Firestore...');
+          
           await _firestore
               .collection('users')
               .doc(userCredential.user!.uid)
               .set(newUser.toJson());
           
-          // Verify the write
+          print('✅ Firestore write successful on attempt ${i + 1}');
+          firestoreSuccess = true;
+          break;
+        } catch (e) {
+          print('❌ Firestore attempt ${i + 1} failed: $e');
+          if (i < 2) {
+            print('⏳ Waiting before retry...');
+            await Future.delayed(Duration(seconds: 2));
+          }
+        }
+      }
+
+      // Step 7: Verify Firestore write
+      if (firestoreSuccess) {
+        try {
           final verifyDoc = await _firestore
               .collection('users')
               .doc(userCredential.user!.uid)
               .get();
-              
+          
           if (verifyDoc.exists) {
-            firestoreSuccess = true;
-            print('✅ Firestore document verified on attempt ${i + 1}');
-            break;
+            print('✅ Verification: Firestore document exists');
+            print('📊 Saved data: ${verifyDoc.data()}');
+          } else {
+            print('⚠️ Verification: Document not found after write');
           }
         } catch (e) {
-          print('❌ Firestore attempt ${i + 1} failed: $e');
-          if (i < 2) await Future.delayed(Duration(seconds: 1));
+          print('⚠️ Verification failed: $e');
         }
-      }
-
-      if (!firestoreSuccess) {
-        print('⚠️ Firestore write failed but Auth user exists');
-        // Still set current user from Auth data
-        _currentUser = newUser;
       } else {
-        _currentUser = newUser;
+        print('⚠️ Firestore write failed after all retries');
       }
 
-      // Save session
+      // Step 8: Set current user
+      _currentUser = newUser;
+      _isAuthenticated = true;
+      
+      // Step 9: Save session
       await _secureStorage.write(key: 'uid', value: userCredential.user!.uid);
       
-      print('✅ Sign up complete - User: ${_currentUser?.displayName}');
+      print('✅ Sign up complete! User is authenticated');
+      print('📱 Current user in provider: ${_currentUser?.displayName}');
+      print('🔐 isAuthenticated: $_isAuthenticated');
+      print('========================\n');
+      
       return true;
       
+    } on FirebaseAuthException catch (e) {
+      print('❌ FirebaseAuthException: ${e.code} - ${e.message}');
+      _errorMessage = _getErrorMessage(e.code);
+      return false;
     } catch (e) {
-      print('❌ Signup error: $e');
-      _errorMessage = e.toString();
+      print('❌ Unexpected error: $e');
+      print('❌ Error type: ${e.runtimeType}');
+      
+      // PIGEON ERROR RECOVERY
+      if (e.toString().contains('Pigeon') || e.toString().contains('type cast')) {
+        print('⚠️ Pigeon error detected - attempting recovery');
+        await Future.delayed(const Duration(seconds: 3));
+        
+        final user = _auth.currentUser;
+        if (user != null) {
+          print('✅ Found user after Pigeon error: ${user.uid}');
+          
+          // Try to save to Firestore one more time
+          final newUser = UserModel(
+            uid: user.uid,
+            email: email,
+            displayName: displayName,
+            photoURL: null,
+            phoneNumber: null,
+            isSubscribed: false,
+            subscriptionExpiry: null,
+            emergencyContacts: [],
+            settings: {},
+          );
+          
+          try {
+            await _firestore
+                .collection('users')
+                .doc(user.uid)
+                .set(newUser.toJson());
+            print('✅ Recovery: Firestore write successful');
+          } catch (firestoreError) {
+            print('⚠️ Recovery: Firestore write failed: $firestoreError');
+          }
+          
+          _currentUser = newUser;
+          _isAuthenticated = true;
+          await _secureStorage.write(key: 'uid', value: user.uid);
+          print('✅ Pigeon error recovery complete');
+          return true;
+        }
+      }
+      
+      _errorMessage = 'Sign up failed. Please try again.';
       return false;
     } finally {
       _isLoading = false;
@@ -229,36 +336,60 @@ class AuthProvider extends ChangeNotifier {
     required String email,
     required String password,
   }) async {
+    if (_isLoading) return false;
+    
     _isLoading = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
-      print('🔑 ===== SIGNING IN =====');
-      print('📧 Email: $email');
-
+      print('🔑 Signing in: $email');
+      
       final userCredential = await _auth.signInWithEmailAndPassword(
         email: email,
         password: password,
       );
-      print('✅ Sign in successful: ${userCredential.user?.uid}');
+
+      await Future.delayed(const Duration(milliseconds: 1000));
 
       await _loadUserData(userCredential.user!.uid);
       await _secureStorage.write(key: 'uid', value: userCredential.user!.uid);
-      print('💾 Session saved');
-
-      print('✅ Sign in complete!');
-      print('========================\n');
-      return true;
+      
+      print('✅ Sign in successful');
+      return _isAuthenticated;
+      
     } on FirebaseAuthException catch (e) {
       print('❌ FirebaseAuthException: ${e.code}');
-      print('❌ Message: ${e.message}');
       _errorMessage = _getErrorMessage(e.code);
       return false;
     } catch (e) {
       print('❌ Unexpected error: $e');
-      print('❌ Error type: ${e.runtimeType}');
-      _errorMessage = 'Login failed: ${e.toString()}';
+      
+      // PIGEON ERROR RECOVERY
+      if (e.toString().contains('Pigeon') || e.toString().contains('type cast')) {
+        print('⚠️ Pigeon error during signin - attempting recovery');
+        await Future.delayed(const Duration(seconds: 2));
+        final user = _auth.currentUser;
+        if (user != null && user.email == email) {
+          _currentUser = UserModel(
+            uid: user.uid,
+            email: email,
+            displayName: user.displayName ?? email.split('@')[0],
+            photoURL: null,
+            phoneNumber: null,
+            isSubscribed: false,
+            subscriptionExpiry: null,
+            emergencyContacts: [],
+            settings: {},
+          );
+          _isAuthenticated = true;
+          await _secureStorage.write(key: 'uid', value: user.uid);
+          print('✅ Recovered from Pigeon error');
+          return true;
+        }
+      }
+      
+      _errorMessage = 'Sign in failed. Please try again.';
       return false;
     } finally {
       _isLoading = false;
@@ -266,35 +397,7 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  // Password Reset
-  Future<bool> resetPassword(String email) async {
-    _isLoading = true;
-    _errorMessage = null;
-    notifyListeners();
-
-    try {
-      print('📧 ===== RESET PASSWORD =====');
-      print('Email: $email');
-
-      await _auth.sendPasswordResetEmail(email: email);
-      print('✅ Reset email sent');
-      print('============================\n');
-      return true;
-    } on FirebaseAuthException catch (e) {
-      print('❌ FirebaseAuthException: ${e.code}');
-      _errorMessage = _getErrorMessage(e.code);
-      return false;
-    } catch (e) {
-      print('❌ Error: $e');
-      _errorMessage = e.toString();
-      return false;
-    } finally {
-      _isLoading = false;
-      notifyListeners();
-    }
-  }
-
-  // Update profile
+  // Update Profile
   Future<bool> updateProfile({
     String? displayName,
     String? phoneNumber,
@@ -306,42 +409,40 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      print('👤 ===== UPDATING PROFILE =====');
-
+      print('👤 Updating profile...');
+      
       String? photoURL = _currentUser!.photoURL;
 
-      // Upload new profile image if provided
       if (profileImage != null) {
-        print('📸 Uploading profile image...');
         final ref = _storage.ref().child(
-            'profile_images/${_currentUser!.uid}_${DateTime.now().millisecondsSinceEpoch}.jpg'
+          'profile_images/${_currentUser!.uid}_${DateTime.now().millisecondsSinceEpoch}.jpg'
         );
         await ref.putFile(File(profileImage.path));
         photoURL = await ref.getDownloadURL();
-        print('✅ Image uploaded: $photoURL');
       }
 
-      // Update Firestore
       final updates = <String, dynamic>{};
       if (displayName != null) updates['displayName'] = displayName;
       if (phoneNumber != null) updates['phoneNumber'] = phoneNumber;
       if (photoURL != null) updates['photoURL'] = photoURL;
 
       if (updates.isNotEmpty) {
-        await _firestore
-            .collection('users')
-            .doc(_currentUser!.uid)
-            .update(updates);
-        print('✅ Firestore updated: $updates');
+        try {
+          await _firestore
+              .collection('users')
+              .doc(_currentUser!.uid)
+              .update(updates);
+          print('✅ Firestore updated');
+        } catch (e) {
+          print('⚠️ Firestore update failed: $e');
+        }
       }
 
-      // Update Firebase Auth profile if displayName changed
       if (displayName != null) {
         await _auth.currentUser?.updateDisplayName(displayName);
-        print('✅ Auth display name updated');
+        await Future.delayed(const Duration(milliseconds: 500));
       }
 
-      // Update local user
       _currentUser = UserModel(
         uid: _currentUser!.uid,
         email: _currentUser!.email,
@@ -354,11 +455,11 @@ class AuthProvider extends ChangeNotifier {
         settings: _currentUser!.settings,
       );
 
-      print('✅ Profile update complete');
-      print('===========================\n');
+      print('✅ Profile updated');
       return true;
+      
     } catch (e) {
-      print('❌ Error updating profile: $e');
+      print('❌ Update profile error: $e');
       _errorMessage = e.toString();
       return false;
     } finally {
@@ -378,8 +479,8 @@ class AuthProvider extends ChangeNotifier {
         .collection('users')
         .doc(_currentUser!.uid)
         .update({
-      'emergencyContacts': updatedContacts.map((c) => c.toJson()).toList(),
-    });
+          'emergencyContacts': updatedContacts.map((c) => c.toJson()).toList(),
+        });
 
     _currentUser = UserModel(
       uid: _currentUser!.uid,
@@ -408,8 +509,8 @@ class AuthProvider extends ChangeNotifier {
         .collection('users')
         .doc(_currentUser!.uid)
         .update({
-      'emergencyContacts': updatedContacts.map((c) => c.toJson()).toList(),
-    });
+          'emergencyContacts': updatedContacts.map((c) => c.toJson()).toList(),
+        });
 
     _currentUser = UserModel(
       uid: _currentUser!.uid,
@@ -426,20 +527,35 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Sign Out with cleanup
+  // Password Reset
+  Future<bool> resetPassword(String email) async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      await _auth.sendPasswordResetEmail(email: email);
+      return true;
+    } on FirebaseAuthException catch (e) {
+      _errorMessage = _getErrorMessage(e.code);
+      return false;
+    } catch (e) {
+      _errorMessage = e.toString();
+      return false;
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  // Sign Out
   Future<void> signOut() async {
-    print('👋 Signing out...');
     await _auth.signOut();
     await _secureStorage.delete(key: 'uid');
     _currentUser = null;
-    _authStateDebounceTimer?.cancel();
+    _isAuthenticated = false;
     notifyListeners();
-  }
-
-  @override
-  void dispose() {
-    _authStateDebounceTimer?.cancel();
-    super.dispose();
+    print('👤 Signed out');
   }
 
   // Helper for error messages
@@ -458,11 +574,16 @@ class AuthProvider extends ChangeNotifier {
       case 'weak-password':
         return 'Password is too weak';
       case 'network-request-failed':
-        return 'Network error. Check your internet connection.';
+        return 'Network error. Check your connection.';
       case 'too-many-requests':
         return 'Too many attempts. Try again later.';
       default:
-        return 'Authentication failed: $code';
+        return 'Authentication failed. Please try again.';
     }
+  }
+
+  @override
+  void dispose() {
+    super.dispose();
   }
 }

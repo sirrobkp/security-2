@@ -1,9 +1,8 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:http/http.dart' as http;
 import '../models/subscription_model.dart';
+import '../models/camera_config.dart';
 import 'auth_provider.dart';
 
 class SubscriptionProvider extends ChangeNotifier {
@@ -12,137 +11,119 @@ class SubscriptionProvider extends ChangeNotifier {
     );
   bool _isProcessing = false;
   String? _errorMessage;
-
-  // Tanzanian Shilling (TZS) - 10,000 TZS
-  static const double subscriptionAmount = 10000;
-  static const String currency = 'TZS';
-  
-  // Flutterwave API Configuration
-  static const String _flutterwavePublicKey = 'FLWPUBK-xxxxxxxxxxxxxxxxxxxxx'; // Replace with your key
-  static const String _flutterwaveSecretKey = 'FLWSECK-xxxxxxxxxxxxxxxxxxxxx'; // Replace with your key
-  static const String _flutterwaveEncryptionKey = 'xxxxxxxxxxxxxxxxxxxxx'; // Replace with your key
+  SubscriptionModel? _currentSubscription;
 
   bool get isProcessing => _isProcessing;
   String? get errorMessage => _errorMessage;
-
-  // Method 1: Initialize Flutterwave payment (direct API call)
-  Future<String?> initializePayment({
-    required String email,
-    required String phoneNumber,
-    required String fullName,
-    required double amount,
-  }) async {
-    try {
-      final reference = _generateReference();
-      
-      final response = await http.post(
-        Uri.parse('https://api.flutterwave.com/v3/payments'),
-        headers: {
-          'Authorization': 'Bearer $_flutterwaveSecretKey',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          'tx_ref': reference,
-          'amount': amount,
-          'currency': currency,
-          'redirect_url': 'https://your-app.com/payment-callback',
-          'payment_options': 'card,ussd,mpesa',
-          'meta': {
-            'consumer_id': reference,
-          },
-          'customer': {
-            'email': email,
-            'phonenumber': phoneNumber,
-            'name': fullName,
-          },
-          'customizations': {
-            'title': 'SecureVision Subscription',
-            'description': '30-day premium access',
-            'logo': 'https://your-app.com/logo.png',
-          },
-        }),
-      );
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return data['data']['link']; // Payment link to open in browser
-      } else {
-        _errorMessage = 'Payment initialization failed';
-        return null;
-      }
-    } catch (e) {
-      _errorMessage = e.toString();
-      return null;
-    }
+  SubscriptionModel? get currentSubscription => _currentSubscription;
+  
+  int get maxAllowedCameras {
+    if (_currentSubscription == null) return 0;
+    return _currentSubscription!.maxCameras;
+  }
+  
+  bool get hasActiveSubscription {
+    if (_currentSubscription == null) return false;
+    return _currentSubscription!.isValid;
   }
 
-  // Method 2: Verify payment status
-  Future<bool> verifyPayment(String transactionId) async {
-    try {
-      final response = await http.get(
-        Uri.parse('https://api.flutterwave.com/v3/transactions/$transactionId/verify'),
-        headers: {
-          'Authorization': 'Bearer $_flutterwaveSecretKey',
-        },
+  List<CameraConfig> get activeCameras {
+    return List.generate(maxAllowedCameras, (index) {
+      return CameraConfig(
+        id: 'cam_$index',
+        name: 'Camera ${index + 1}',
+        type: CameraType.rtsp,
+        isActive: true,
       );
-
-      if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        return data['data']['status'] == 'successful';
-      }
-      return false;
-    } catch (e) {
-      print('Verification error: $e');
-      return false;
-    }
+    });
   }
 
-  // For demo/testing: Simulate successful payment
-  Future<bool> simulatePayment({
+  // Process payment for selected tier
+  Future<bool> processPayment({
     required AuthProvider authProvider,
+    required SubscriptionTier tier,
+    required String paymentMethod,
   }) async {
-    if (authProvider.currentUser == null) return false;
+    if (authProvider.currentUser == null) {
+      _errorMessage = 'User not authenticated';
+      return false;
+    }
 
     _isProcessing = true;
     _errorMessage = null;
     notifyListeners();
 
     try {
-      // Simulate payment delay
+      print('💰 Processing payment for tier: $tier');
+      
+      // Simulate payment (replace with actual payment processing)
       await Future.delayed(const Duration(seconds: 2));
 
-      // Create subscription record
-      final subscription = SubscriptionModel(
-        id: _generateReference(),
+      // Create subscription
+      final subscription = SubscriptionModel.fromTier(
         userId: authProvider.currentUser!.uid,
-        transactionId: 'SIM_${DateTime.now().millisecondsSinceEpoch}',
-        purchaseDate: DateTime.now(),
-        expiryDate: DateTime.now().add(const Duration(days: 30)),
-        amount: subscriptionAmount,
-        status: 'active',
-        paymentMethod: 'simulation',
+        tier: tier,
+        paymentMethod: paymentMethod,
       );
 
-      // Save to Firestore
+      print('📝 Creating subscription: ${subscription.id}');
+      print('📊 Subscription data: ${subscription.toJson()}');
+
+      // Save to Firestore with merge option to avoid conflicts
       await _firestore
           .collection('subscriptions')
           .doc(subscription.id)
-          .set(subscription.toJson());
+          .set(subscription.toJson(), SetOptions(merge: true));
 
-      // Update user subscription status
+      print('✅ Subscription saved to Firestore');
+
+      // Update user's current subscription
+      final userUpdateData = {
+        'currentSubscriptionId': subscription.id,
+        'subscriptionTier': tier.index,
+        'maxCameras': subscription.maxCameras,
+        'subscriptionExpiry': subscription.expiryDate.toIso8601String(),
+        'isSubscribed': true,
+        'updatedAt': FieldValue.serverTimestamp(),
+      };
+
+      print('📝 Updating user document: $userUpdateData');
+
       await _firestore
           .collection('users')
           .doc(authProvider.currentUser!.uid)
-          .update({
-            'isSubscribed': true,
-            'subscriptionExpiry': subscription.expiryDate.toIso8601String(),
-          });
+          .set(userUpdateData, SetOptions(merge: true));
 
-      // Refresh user data
+      print('✅ User document updated');
+
+      // Verify the update
+      final verifyUserDoc = await _firestore
+          .collection('users')
+          .doc(authProvider.currentUser!.uid)
+          .get();
+
+      if (verifyUserDoc.exists) {
+        print('✅ Verified user document exists');
+        print('📊 User data: ${verifyUserDoc.data()}');
+      } else {
+        print('❌ User document not found after update');
+      }
+
+      // Set current subscription
+      _currentSubscription = subscription;
+      
+      // Force refresh user data in auth provider
       await authProvider.checkAuthState();
-
+      
+      print('✅ Subscription process complete');
+      // Force a refresh of auth provider
+      await authProvider.refreshUserData();
       return true;
+
+      
+      
     } catch (e) {
+      print('❌ Payment error: $e');
       _errorMessage = e.toString();
       return false;
     } finally {
@@ -151,36 +132,68 @@ class SubscriptionProvider extends ChangeNotifier {
     }
   }
 
-  String _generateReference() {
-    return 'SECV_${DateTime.now().millisecondsSinceEpoch}_${DateTime.now().microsecondsSinceEpoch}';
+  // Simulate payment for testing
+  Future<bool> simulatePayment({
+    required AuthProvider authProvider,
+    required SubscriptionTier tier,
+  }) async {
+    return processPayment(
+      authProvider: authProvider,
+      tier: tier,
+      paymentMethod: 'simulation',
+    );
   }
 
-  Future<bool> checkSubscription(String userId) async {
+  // Load current subscription
+  Future<void> loadSubscription(String userId) async {
     try {
-      final subsQuery = await _firestore
-          .collection('subscriptions')
-          .where('userId', isEqualTo: userId)
-          .where('status', isEqualTo: 'active')
-          .orderBy('expiryDate', descending: true)
-          .limit(1)
-          .get();
-
-      if (subsQuery.docs.isEmpty) return false;
-
-      final subscription = SubscriptionModel.fromJson(subsQuery.docs.first.data());
+      print('📦 Loading subscription for user: $userId');
       
-      // Check if expired
-      if (subscription.expiryDate.isBefore(DateTime.now())) {
-        await _firestore.collection('users').doc(userId).update({
-          'isSubscribed': false,
-        });
-        return false;
+      final userDoc = await _firestore.collection('users').doc(userId).get();
+      
+      if (!userDoc.exists) {
+        print('❌ User document not found');
+        _currentSubscription = null;
+        notifyListeners();
+        return;
       }
 
-      return true;
+      final userData = userDoc.data();
+      final subscriptionId = userData?['currentSubscriptionId'];
+      
+      if (subscriptionId == null) {
+        print('ℹ️ No subscription ID found for user');
+        _currentSubscription = null;
+        notifyListeners();
+        return;
+      }
+
+      print('📄 Found subscription ID: $subscriptionId');
+      
+      final subDoc = await _firestore
+          .collection('subscriptions')
+          .doc(subscriptionId)
+          .get();
+      
+      if (subDoc.exists) {
+        _currentSubscription = SubscriptionModel.fromJson(subDoc.data()!);
+        print('✅ Subscription loaded: ${_currentSubscription?.tier}');
+        print('📊 Expiry: ${_currentSubscription?.expiryDate}');
+        print('📊 Valid: ${_currentSubscription?.isValid}');
+      } else {
+        print('❌ Subscription document not found');
+        _currentSubscription = null;
+      }
+      
     } catch (e) {
-      print('Error checking subscription: $e');
-      return false;
+      print('❌ Error loading subscription: $e');
+      _currentSubscription = null;
     }
+    notifyListeners();
+  }
+
+  // Check if user can add more cameras
+  bool canAddCamera(int currentCameraCount) {
+    return currentCameraCount < maxAllowedCameras;
   }
 }

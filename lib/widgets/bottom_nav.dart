@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 
-class BottomNav extends StatelessWidget {
+class BottomNav extends StatefulWidget {
   final String activeTab;
   final Function(String) onTabChange;
 
@@ -11,66 +12,149 @@ class BottomNav extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final items = [
-      {'id': 'monitor', 'icon': Icons.home, 'label': 'Monitor'},
-      {'id': 'alerts', 'icon': Icons.history, 'label': 'Alerts'},
-      {'id': 'settings', 'icon': Icons.settings, 'label': 'Settings'},
-    ];
+  State<BottomNav> createState() => _BottomNavState();
+}
 
+class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMixin {
+  late AnimationController _animationController;
+  late Animation<double> _slideAnimation;
+  int _currentIndex = 0;
+  
+  final List<Map<String, dynamic>> _items = [
+    {'id': 'monitor', 'icon': FluentIcons.home_12_regular, 'label': 'Home'},
+    {'id': 'alerts', 'icon': FluentIcons.warning_12_filled, 'label': 'Alerts'},
+    {'id': 'settings', 'icon': FluentIcons.settings_20_regular, 'label': 'Settings'},
+    {'id': 'chat', 'icon': FluentIcons.chat_20_filled, 'label': 'Chat'},
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = _items.indexWhere((item) => item['id'] == widget.activeTab);
+    if (_currentIndex == -1) _currentIndex = 0;
+    
+    _animationController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+    );
+    
+    _slideAnimation = Tween<double>(
+      begin: _currentIndex.toDouble(),
+      end: _currentIndex.toDouble(),
+    ).animate(CurvedAnimation(
+      parent: _animationController,
+      curve: Curves.easeInOutCubic,
+    ));
+  }
+
+  @override
+  void didUpdateWidget(BottomNav oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeTab != widget.activeTab) {
+      final newIndex = _items.indexWhere((item) => item['id'] == widget.activeTab);
+      if (newIndex != -1 && newIndex != _currentIndex) {
+        _animateToIndex(newIndex);
+      }
+    }
+  }
+
+  void _animateToIndex(int newIndex) {
+    _slideAnimation = Tween<double>(
+      begin: _currentIndex.toDouble(),
+      end: newIndex.toDouble(),
+    ).animate(CurvedAnimation(
+      parent: _animationController,
+      curve: Curves.easeInOutCubic,
+    ));
+    
+    _animationController.forward(from: 0.0).then((_) {
+      setState(() {
+        _currentIndex = newIndex;
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _animationController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
+      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       decoration: BoxDecoration(
-        color: const Color(0xFF0a0e1a).withOpacity(0.8),
-        border: Border(
-          top: BorderSide(
-            color: Colors.white.withOpacity(0.05),
+        borderRadius: BorderRadius.circular(32),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.2),
+            blurRadius: 15,
+            offset: const Offset(0, 3),
           ),
-        ),
+        ],
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: items.map((item) {
-          final isActive = activeTab == item['id'];
-          return Expanded(
-            child: InkWell(
-              onTap: () => onTabChange(item['id'] as String),
-              borderRadius: BorderRadius.circular(16),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                decoration: BoxDecoration(
-                  color: isActive
-                      ? const Color(0xFF3b82f6).withOpacity(0.1)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      item['icon'] as IconData,
-                      color: isActive
-                          ? const Color(0xFF60a5fa)
-                          : Colors.white.withOpacity(0.4),
-                      size: 24,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      item['label'] as String,
-                      style: TextStyle(
-                        color: isActive
-                            ? const Color(0xFF60a5fa)
-                            : Colors.white.withOpacity(0.4),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(32),
+        child: Container(
+          height: 70,
+          padding: const EdgeInsets.symmetric(horizontal: 16), // Add horizontal padding
+          decoration: BoxDecoration(
+            color: const Color(0xFF0a0e1a).withOpacity(0.7),
+            border: Border(
+              top: BorderSide(
+                color: Colors.white.withOpacity(0.08),
               ),
             ),
-          );
-        }).toList(),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween, // Space between items
+            children: List.generate(_items.length, (index) {
+              final item = _items[index];
+              final bool isActive = index == _currentIndex;
+              
+              return Expanded(
+                child: GestureDetector(
+                  onTap: () {
+                    if (index != _currentIndex) {
+                      widget.onTabChange(item['id'] as String);
+                    }
+                  },
+                  child: Container(
+                    height: 70,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    margin: const EdgeInsets.symmetric(horizontal: 4), // Add small margin between items
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        // Icon
+                        Icon(
+                          item['icon'] as IconData,
+                          color: isActive
+                              ? const Color(0xFF60a5fa)
+                              : Colors.white.withOpacity(0.5),
+                          size: 24,
+                        ),
+                        const SizedBox(height: 2),
+                        // Label
+                        Text(
+                          item['label'] as String,
+                          style: TextStyle(
+                            color: isActive
+                                ? const Color(0xFF60a5fa)
+                                : Colors.white.withOpacity(0.7),
+                            fontSize: 11,
+                            fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ),
+        ),
       ),
     );
   }

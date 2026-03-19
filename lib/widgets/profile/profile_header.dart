@@ -6,6 +6,8 @@ class ProfileHeader extends StatelessWidget {
   final String? photoURL;
   final bool isSubscribed;
   final DateTime? subscriptionExpiry;
+  final int maxCameras;
+  final String tierName;
   final VoidCallback onEditPressed;
 
   const ProfileHeader({
@@ -15,11 +17,18 @@ class ProfileHeader extends StatelessWidget {
     this.photoURL,
     required this.isSubscribed,
     this.subscriptionExpiry,
+    required this.maxCameras,
+    required this.tierName,
     required this.onEditPressed,
   });
 
   @override
   Widget build(BuildContext context) {
+    // Safe initialization with null checks
+    final String displayName = name.isNotEmpty ? name : 'User';
+    final String displayEmail = email.isNotEmpty ? email : 'No email';
+    final String initial = displayName.isNotEmpty ? displayName[0].toUpperCase() : 'U';
+
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
@@ -49,17 +58,28 @@ class ProfileHeader extends StatelessWidget {
               ],
             ),
             child: Center(
-              child: photoURL != null
+              child: (photoURL != null && photoURL!.isNotEmpty)
                   ? ClipOval(
                       child: Image.network(
                         photoURL!,
                         width: 74,
                         height: 74,
                         fit: BoxFit.cover,
+                        errorBuilder: (context, error, stackTrace) {
+                          print('❌ Failed to load profile image: $error');
+                          return Text(
+                            initial,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 32,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          );
+                        },
                       ),
                     )
                   : Text(
-                      name.isNotEmpty ? name[0].toUpperCase() : 'U',
+                      initial,
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 32,
@@ -69,13 +89,14 @@ class ProfileHeader extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 16),
+          
           // User Info
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  name,
+                  displayName,
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 18,
@@ -85,37 +106,91 @@ class ProfileHeader extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  email,
+                  displayEmail,
                   style: TextStyle(
                     color: Colors.white.withOpacity(0.6),
                     fontSize: 14,
                   ),
                   overflow: TextOverflow.ellipsis,
                 ),
-                if (isSubscribed && subscriptionExpiry != null) ...[
-                  const SizedBox(height: 4),
+                const SizedBox(height: 8),
+                if (isSubscribed) ...[
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
                       vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF22c55e).withOpacity(0.2),
+                      gradient: LinearGradient(
+                        colors: _getTierColors(tierName),
+                      ),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Text(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _getTierIcon(tierName),
+                          color: Colors.white,
+                          size: 12,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          maxCameras > 0 ? '$tierName • $maxCameras Camera${maxCameras > 1 ? 's' : ''}' : tierName,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (subscriptionExpiry != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
                       'Active until ${_formatDate(subscriptionExpiry!)}',
-                      style: const TextStyle(
-                        color: Color(0xFF4ade80),
+                      style: TextStyle(
+                        color: Colors.white.withOpacity(0.4),
                         fontSize: 10,
-                        fontWeight: FontWeight.w600,
                       ),
+                    ),
+                  ],
+                ] else ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFef4444).withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.warning,
+                          color: Color(0xFFf87171),
+                          size: 12,
+                        ),
+                        SizedBox(width: 4),
+                        Text(
+                          'Not Subscribed',
+                          style: TextStyle(
+                            color: Color(0xFFf87171),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ],
             ),
           ),
+          
           // Edit Button
           Container(
             decoration: BoxDecoration(
@@ -137,6 +212,36 @@ class ProfileHeader extends StatelessWidget {
   }
 
   String _formatDate(DateTime date) {
-    return '${date.day}/${date.month}/${date.year}';
+    try {
+      return '${date.day}/${date.month}/${date.year}';
+    } catch (e) {
+      return 'Invalid date';
+    }
+  }
+
+  List<Color> _getTierColors(String tier) {
+    switch (tier) {
+      case 'BASIC':
+        return const [Color(0xFF3b82f6), Color(0xFF2563eb)];
+      case 'PRO':
+        return const [Color(0xFFa855f7), Color(0xFF9333ea)];
+      case 'ENTERPRISE':
+        return const [Color(0xFFf97316), Color(0xFFea580c)];
+      default:
+        return const [Color(0xFF22c55e), Color(0xFF16a34a)];
+    }
+  }
+
+  IconData _getTierIcon(String tier) {
+    switch (tier) {
+      case 'BASIC':
+        return Icons.star_outline;
+      case 'PRO':
+        return Icons.star_half;
+      case 'ENTERPRISE':
+        return Icons.star;
+      default:
+        return Icons.check_circle;
+    }
   }
 }

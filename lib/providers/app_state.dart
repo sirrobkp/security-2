@@ -24,6 +24,20 @@ class AppState extends ChangeNotifier {
   bool _isAudioAnalyzing = false;
   String _lastDetectedSound = '';
 
+  // Add these properties
+  bool _isInPocket = false;
+
+  
+
+  // Getter
+  bool get isInPocket => _isInPocket;
+
+  // Setter
+  void setInPocket(bool inPocket) {
+    _isInPocket = inPocket;
+    notifyListeners();
+  }
+
   String _videoSource = 'camera';
   String? _uploadedVideoPath;
 

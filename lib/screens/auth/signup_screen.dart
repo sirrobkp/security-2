@@ -247,7 +247,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         text: 'Create Account',
                         isLoading: authProvider.isLoading,
                         onPressed: () async {
-                          if (_formKey.currentState!.validate()) {
+                          if (_formKey.currentState!.validate() && !authProvider.isLoading) {
                             final success = await authProvider.signUp(
                               email: _emailController.text.trim(),
                               password: _passwordController.text.trim(),
@@ -255,11 +255,11 @@ class _SignUpScreenState extends State<SignUpScreen> {
                             );
                             
                             if (success && mounted) {
-                              // Navigate to home on success
+                              // DON'T navigate manually - AuthWrapper will handle it
+                              print('✅ Signup successful, AuthWrapper will show subscription guard');
                             }
                           }
-                        },
-                      ),
+                        },),
                       const SizedBox(height: 24),
 
                       // Sign In Link

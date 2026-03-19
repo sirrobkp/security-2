@@ -1,37 +1,45 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:flutter_sound/flutter_sound.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'dart:typed_data';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tflite_flutter/tflite_flutter.dart';
 
 class StreetModeService {
   // Sensors
   StreamSubscription<AccelerometerEvent>? _accelerometerSubscription;
-  StreamSubscription<UserAccelerometerEvent>? _userAccelerometerSubscription;
-  
-  // Note: Light sensor might not be available on all devices
-  // We'll use accelerometer for pocket detection as fallback
   
   // Audio
   FlutterSoundRecorder? _audioRecorder;
+  StreamSubscription<Uint8List>? _audioSubscription;
+  final List<double> _audioBuffer = [];
+  Timer? _analysisTimer;
+  
+  // TFLite Model for sound classification
+  Interpreter? _soundClassifier;
+  bool _isModelLoaded = false;
+  
+  // Sound types
+  static const List<String> soundLabels = [
+    'scream',
+    'aggressive_voice',
+    'gunshot',
+    'normal',
+    'silence'
+  ];
   
   // State
   double _currentAcceleration = 0.0;
-  double _lightLevel = 0.0;
   bool _isInPocket = false;
   String _lastDetectedSound = '';
   
+  // For pocket detection - store recent acceleration values
+  final List<double> _recentAccelerations = [];
+  static const int _maxSamples = 30; // Store last 3 seconds (assuming 10Hz sampling)
+  
   // Thresholds
   double _panicThreshold = 15.0;
-  double _screamThreshold = 0.8;
-  double _gunshotThreshold = 0.9;
-  double _aggressiveVoiceThreshold = 0.6;
-  
-  // Timer for periodic audio analysis
-  Timer? _audioAnalysisTimer;
-  List<double> _audioBuffer = [];
   
   // Callbacks
   Function(String soundType)? onSoundDetected;
@@ -40,7 +48,6 @@ class StreetModeService {
   
   // Getters
   double get currentAcceleration => _currentAcceleration;
-  double get lightLevel => _lightLevel;
   bool get isInPocket => _isInPocket;
   String get lastDetectedSound => _lastDetectedSound;
   
@@ -55,9 +62,8 @@ class StreetModeService {
         return false;
       }
       
-      // Load thresholds from SharedPreferences
-      final prefs = await SharedPreferences.getInstance();
-      _panicThreshold = prefs.getDouble('panic_threshold') ?? 15.0;
+      // Load sound classification model
+      await _loadSoundModel();
       
       // Initialize audio recorder
       _audioRecorder = FlutterSoundRecorder();
@@ -72,14 +78,31 @@ class StreetModeService {
     }
   }
   
+  Future<void> _loadSoundModel() async {
+    try {
+      _soundClassifier = await Interpreter.fromAsset('assets/models/sound_classifier.tflite');
+      _isModelLoaded = true;
+      print('✅ Sound classification model loaded');
+    } catch (e) {
+      print('❌ Failed to load sound model: $e');
+    }
+  }
+  
   void startMonitoring() {
     print('🎯 Starting street mode monitoring...');
     
     // Start accelerometer monitoring
     _accelerometerSubscription = accelerometerEvents.listen((AccelerometerEvent event) {
+      // Calculate magnitude of acceleration
       _currentAcceleration = sqrt(
         event.x * event.x + event.y * event.y + event.z * event.z
       );
+      
+      // Store recent acceleration for pocket detection
+      _recentAccelerations.add(_currentAcceleration);
+      if (_recentAccelerations.length > _maxSamples) {
+        _recentAccelerations.removeAt(0);
+      }
       
       // Check for panic (sudden high acceleration)
       if (_currentAcceleration > _panicThreshold) {
@@ -87,88 +110,101 @@ class StreetModeService {
         onPanicDetected?.call();
       }
       
-      // Simple pocket detection based on movement patterns
-      // When in pocket, acceleration tends to be more chaotic but lower magnitude
-      bool wasInPocket = _isInPocket;
-      _isInPocket = _currentAcceleration < 2.0 && _currentAcceleration > 0.5;
-      
-      if (wasInPocket != _isInPocket) {
-        print('📱 Pocket state changed: ${_isInPocket ? 'In pocket' : 'Out of pocket'}');
-        onPocketStateChanged?.call(_isInPocket);
-      }
+      // Detect pocket state based on acceleration patterns
+      _detectPocketState();
     });
     
-    // Start audio analysis with DSP
+    // Start audio analysis
     _startAudioAnalysis();
+  }
+  
+  void _detectPocketState() {
+    if (_recentAccelerations.length < 10) return; // Need enough samples
+    
+    bool wasInPocket = _isInPocket;
+    
+    // Calculate average acceleration over recent samples
+    double avgAccel = _recentAccelerations.reduce((a, b) => a + b) / _recentAccelerations.length;
+    
+    // Calculate variance (how much acceleration is changing)
+    double variance = _recentAccelerations
+        .map((a) => pow(a - avgAccel, 2))
+        .reduce((a, b) => a + b) / _recentAccelerations.length;
+    
+    // Pocket detection logic:
+    // - When in pocket, acceleration is generally low but has some variation (walking)
+    // - When out of pocket and still, variance is very low
+    // - When in use, variance is high (picking up, moving around)
+    
+    if (avgAccel < 1.5) {
+      // Low acceleration - either still or in pocket
+      if (variance > 0.2 && variance < 0.8) {
+        // Moderate variance with low acceleration = in pocket while walking
+        _isInPocket = true;
+      } else if (variance < 0.1) {
+        // Very low variance with low acceleration = device sitting still (not in pocket)
+        _isInPocket = false;
+      } else {
+        // High variance with low acceleration = being handled
+        _isInPocket = false;
+      }
+    } else {
+      // High acceleration - device is being used actively
+      _isInPocket = false;
+    }
+    
+    // Special case: if acceleration is very low for extended period, probably not in pocket
+    if (avgAccel < 0.3 && variance < 0.05) {
+      _isInPocket = false; // Device is resting on a table
+    }
+    
+    if (wasInPocket != _isInPocket) {
+      print('📱 Pocket state changed: ${_isInPocket ? 'In pocket' : 'Out of pocket'}');
+      print('   Avg Accel: ${avgAccel.toStringAsFixed(2)}, Variance: ${variance.toStringAsFixed(3)}');
+      onPocketStateChanged?.call(_isInPocket);
+    }
   }
   
   void _startAudioAnalysis() async {
     if (_audioRecorder == null) return;
     
     try {
-      // Start recording to stream
+      final controller = StreamController<Uint8List>();
+      
       await _audioRecorder!.startRecorder(
-        toStream: _audioStreamHandler,
-        codec: Codec.pcm16, // Raw PCM for DSP analysis
-        sampleRate: 16000,   // 16kHz for audio analysis
+        toStream: controller.sink,
+        codec: Codec.pcm16,
+        sampleRate: 16000,
         numChannels: 1,
       );
       
-      print('🎤 Audio analysis started');
+      _audioSubscription = controller.stream.listen((Uint8List buffer) {
+        _handleAudioData(buffer);
+      });
       
-      // Set up periodic analysis timer
-      _audioAnalysisTimer = Timer.periodic(const Duration(milliseconds: 500), (timer) {
-        if (_audioBuffer.isNotEmpty) {
-          _analyzeAudioBuffer();
+      _analysisTimer = Timer.periodic(const Duration(milliseconds: 500), (timer) {
+        if (_audioBuffer.length > 16000) {
+          _analyzeAudioWithModel();
         }
       });
+      
+      print('🎤 Audio analysis started');
       
     } catch (e) {
       print('❌ Failed to start audio analysis: $e');
     }
   }
   
-  // Fixed: Changed parameter type to match expected StreamSink
-  final StreamSink<Uint8List> _audioStreamHandler = StreamController<Uint8List>.broadcast().sink;
-  
-  // Fixed: Added this method to handle audio data
-  void feedAudioData(Uint8List buffer) {
-    // Convert bytes to float samples and add to buffer
+  void _handleAudioData(Uint8List buffer) {
     Float32List samples = _convertToFloat32(buffer);
     _audioBuffer.addAll(samples);
     
-    // Keep buffer size manageable (last 2 seconds of audio at 16kHz = 32000 samples)
-    if (_audioBuffer.length > 32000) {
-      _audioBuffer = _audioBuffer.sublist(_audioBuffer.length - 32000);
-    }
-  }
-  
-  void _analyzeAudioBuffer() {
-    if (_audioBuffer.isEmpty) return;
-    
-    try {
-      // Take a window of recent audio (last 200ms = 3200 samples at 16kHz)
-      int windowSize = 3200;
-      List<double> window = _audioBuffer.length > windowSize 
-          ? _audioBuffer.sublist(_audioBuffer.length - windowSize)
-          : _audioBuffer;
-      
-      // Calculate RMS amplitude
-      double rms = _calculateRMS(window);
-      
-      // Simple frequency analysis (zero-crossing rate)
-      double estimatedFreq = _estimateFrequency(window);
-      
-      // Detect sound types based on amplitude and frequency
-      _analyzeSoundTypes(rms, estimatedFreq);
-      
-    } catch (e) {
-      print('❌ Audio analysis error: $e');
+    if (_audioBuffer.length > 48000) {
+      _audioBuffer.removeRange(0, _audioBuffer.length - 48000);
     }
   }
   
   Float32List _convertToFloat32(Uint8List bytes) {
-    // Convert 16-bit PCM to float32 normalized to [-1, 1]
     final samples = Float32List(bytes.length ~/ 2);
     for (int i = 0; i < samples.length; i++) {
       int sample = bytes[i * 2] | (bytes[i * 2 + 1] << 8);
@@ -178,70 +214,66 @@ class StreetModeService {
     return samples;
   }
   
-  double _calculateRMS(List<double> samples) {
-    double sum = 0.0;
-    for (var sample in samples) {
-      sum += sample * sample;
-    }
-    return sqrt(sum / samples.length);
-  }
-  
-  double _estimateFrequency(List<double> samples) {
-    // Zero-crossing rate for frequency estimation
-    int zeroCrossings = 0;
-    for (int i = 1; i < samples.length; i++) {
-      if (samples[i] * samples[i - 1] < 0) zeroCrossings++;
-    }
+  void _analyzeAudioWithModel() {
+    if (!_isModelLoaded || _soundClassifier == null || _audioBuffer.length < 16000) return;
     
-    // Convert to frequency (Hz)
-    return (zeroCrossings * 16000 / samples.length) / 2;
-  }
-  
-  void _analyzeSoundTypes(double rms, double freq) {
-    String detectedSound = '';
-    
-    // Gunshot: very high amplitude, broad frequency (200-2000 Hz)
-    if (rms > 0.85 && freq > 200 && freq < 2000) {
-      detectedSound = 'gunshot';
-    }
-    // Scream: very high amplitude, high frequency (800-3000 Hz)
-    else if (rms > 0.75 && freq > 800) {
-      detectedSound = 'scream';
-    }
-    // Aggressive voice: high amplitude, mid-high frequency (200-800 Hz)
-    else if (rms > 0.6 && freq > 200 && freq < 800) {
-      detectedSound = 'aggressive_voice';
-    }
-    
-    if (detectedSound.isNotEmpty && detectedSound != _lastDetectedSound) {
-      _lastDetectedSound = detectedSound;
-      print('🔊 Sound detected: $detectedSound (RMS: ${rms.toStringAsFixed(2)}, Freq: ${freq.toStringAsFixed(0)}Hz)');
-      onSoundDetected?.call(detectedSound);
+    try {
+      List<double> inputSamples = _audioBuffer.sublist(
+        _audioBuffer.length - 16000,
+        _audioBuffer.length,
+      );
+      
+      var input = [inputSamples];
+      var output = List.filled(1 * soundLabels.length, 0.0).reshape([1, soundLabels.length]);
+      
+      _soundClassifier!.run(input, output);
+      
+      double maxConfidence = 0;
+      int maxIndex = 0;
+      
+      for (int i = 0; i < soundLabels.length; i++) {
+        double confidence = output[0][i];
+        if (confidence > maxConfidence) {
+          maxConfidence = confidence;
+          maxIndex = i;
+        }
+      }
+      
+      if (maxConfidence > 0.7) {
+        String detectedSound = soundLabels[maxIndex];
+        
+        if (detectedSound != 'normal' && detectedSound != 'silence') {
+          if (detectedSound != _lastDetectedSound) {
+            _lastDetectedSound = detectedSound;
+            print('🔊 Sound detected: $detectedSound (${(maxConfidence * 100).round()}%)');
+            onSoundDetected?.call(detectedSound);
+          }
+        }
+      }
+      
+    } catch (e) {
+      print('❌ Audio analysis error: $e');
     }
   }
   
   void setPanicThreshold(double threshold) {
     _panicThreshold = threshold;
-    SharedPreferences.getInstance().then((prefs) {
-      prefs.setDouble('panic_threshold', threshold);
-    });
   }
   
   void stopMonitoring() {
     print('🛑 Stopping street mode monitoring...');
     
     _accelerometerSubscription?.cancel();
-    _audioAnalysisTimer?.cancel();
+    _analysisTimer?.cancel();
+    _audioSubscription?.cancel();
     _audioRecorder?.stopRecorder();
-    
-    _accelerometerSubscription = null;
-    _audioAnalysisTimer = null;
     _audioBuffer.clear();
+    _recentAccelerations.clear();
   }
   
   void dispose() {
     stopMonitoring();
     _audioRecorder?.closeRecorder();
-    _audioRecorder = null;
+    _soundClassifier?.close();
   }
 }

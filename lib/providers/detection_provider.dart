@@ -41,7 +41,44 @@ class DetectionProvider extends ChangeNotifier {
       await _streetModeService.initialize();
       
       // Set up callbacks
-      _setupCallbacks();
+      void _setupCallbacks() {
+        // Home mode callbacks
+        _homeModeService.onMotionDetected = (hasMotion) {
+          _isMotionDetected = hasMotion;
+          _motionIntensity = hasMotion ? 0.8 : 0.0;
+          notifyListeners();
+        };
+        
+        _homeModeService.onObjectsDetected = (detections) {
+          _handleThreatDetections(detections);
+        };
+        
+        // Street mode callbacks - ALL RESTORED
+        _streetModeService.onSoundDetected = (soundType) {
+          _appState?.setLastDetectedSound(soundType);
+          _triggerSoundAlert(soundType);
+        };
+        
+        _streetModeService.onPanicDetected = () {
+          _triggerPanicAlert();
+        };
+        
+        _streetModeService.onPocketStateChanged = (inPocket) { // RESTORED
+          print('📱 Pocket state changed: $inPocket');
+          // You can use this to adjust sensitivity or trigger actions
+          if (inPocket) {
+            // Phone is in pocket - maybe reduce screen brightness
+            // Or enable power saving mode
+          } else {
+            // Phone is out of pocket - normal operation
+          }
+        };
+        
+        // Alert service callback
+        _alertService.onAlertCreated = (alert) {
+          _appState?.setCurrentThreat(alert);
+        };
+      }
       
       // Initialize camera - do this after a short delay
       Future.microtask(() async {

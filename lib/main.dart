@@ -1,8 +1,11 @@
+// ignore_for_file: unused_import
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:securevision_flutter/widgets/subscription_guard.dart';
 import 'screens/home_screen.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/auth/signup_screen.dart';
@@ -31,6 +34,7 @@ void main() async {
       ),
     );
     
+    // ignore: unused_local_variable, no_leading_underscores_for_local_identifiers
     final FirebaseFirestore _firestore = FirebaseFirestore.instanceFor(app: Firebase.app(),
       databaseId: 'nixx', // Your new database ID
     );
@@ -104,7 +108,7 @@ class MyApp extends StatelessWidget {
           '/signup': (context) => const SignUpScreen(),
           '/forgot-password': (context) => const ForgotPasswordScreen(),
           '/profile': (context) => const ProfileScreen(),
-          '/subscription': (context) => const SubscriptionScreen(),
+          // '/subscription': (context) => const SubscriptionScreen(),
         },
       ),
     );
@@ -114,6 +118,7 @@ class MyApp extends StatelessWidget {
 
 
 // AuthWrapper with proper state management
+// FIXED AuthWrapper without _onAuthChange
 class AuthWrapper extends StatefulWidget {
   const AuthWrapper({super.key});
 
@@ -127,13 +132,11 @@ class _AuthWrapperState extends State<AuthWrapper> {
   @override
   void initState() {
     super.initState();
-    _initializeAuth();
+    _initialize();
   }
 
-  Future<void> _initializeAuth() async {
+  Future<void> _initialize() async {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    
-    // Initial auth check
     await authProvider.checkAuthState();
     
     if (mounted) {
@@ -141,30 +144,12 @@ class _AuthWrapperState extends State<AuthWrapper> {
         _isInitialized = true;
       });
     }
-    
-    // Set up auth state listener with debounce
-    authProvider.addListener(_onAuthChange);
-  }
-
-  void _onAuthChange() {
-    // Just rebuild when auth changes - no extra logic needed
-    if (mounted) {
-      setState(() {});
-    }
-  }
-
-  @override
-  void dispose() {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    authProvider.removeListener(_onAuthChange);
-    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final authProvider = Provider.of<AuthProvider>(context);
     
-    // Show loading while initializing
     if (!_isInitialized || authProvider.isLoading) {
       return const Scaffold(
         body: Center(
@@ -176,7 +161,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
               ),
               SizedBox(height: 16),
               Text(
-                'Loading SecureVision...',
+                'Loading Nixx Ai...',
                 style: TextStyle(color: Colors.white70),
               ),
             ],
@@ -185,12 +170,14 @@ class _AuthWrapperState extends State<AuthWrapper> {
       );
     }
     
-    // Show appropriate screen
     if (authProvider.isAuthenticated) {
-      print('🏠 Showing HomeScreen for ${authProvider.currentUser?.displayName}');
-      return const HomeScreen();
+      // User is authenticated, show subscription guard
+      return const SubscriptionGuard(
+        requiresSubscription: true,
+        child: HomeScreen(),
+      );
     } else {
-      print('🔑 Showing LoginScreen');
+      // User is not authenticated, show login
       return const LoginScreen();
     }
   }

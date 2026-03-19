@@ -3,7 +3,9 @@ import 'package:provider/provider.dart';
 import 'package:file_picker/file_picker.dart';
 import '../providers/app_state.dart';
 import '../providers/detection_provider.dart';
+import '../providers/subscription_provider.dart';
 import '../widgets/phone_number_manager.dart';
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
@@ -14,11 +16,45 @@ class SettingsTab extends StatefulWidget {
 
 class _SettingsTabState extends State<SettingsTab> {
   String _videoSource = 'camera';
+  final List<TextEditingController> _rtspControllers = [];
+  final List<TextEditingController> _cameraNameControllers = [];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initRtspControllers();
+    });
+  }
+
+  void _initRtspControllers() {
+    final subProvider = Provider.of<SubscriptionProvider>(context, listen: false);
+    final maxCameras = subProvider.maxAllowedCameras;
+    
+    _rtspControllers.clear();
+    _cameraNameControllers.clear();
+    
+    for (int i = 0; i < maxCameras; i++) {
+      _rtspControllers.add(TextEditingController());
+      _cameraNameControllers.add(TextEditingController(text: 'Camera ${i + 1}'));
+    }
+  }
+
+  @override
+  void dispose() {
+    for (var controller in _rtspControllers) {
+      controller.dispose();
+    }
+    for (var controller in _cameraNameControllers) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Consumer2<AppState, DetectionProvider>(
-      builder: (context, appState, detectionProvider, child) {
+    return Consumer3<AppState, DetectionProvider, SubscriptionProvider>(
+      builder: (context, appState, detectionProvider, subscriptionProvider, child) {
         return SingleChildScrollView(
           padding: const EdgeInsets.all(20),
           child: Column(
@@ -252,17 +288,17 @@ class _SettingsTabState extends State<SettingsTab> {
               ),
               const SizedBox(height: 20),
 
-              // ========== VIDEO SOURCE SELECTION (NEW) ==========
+              // ========== VIDEO SOURCE SELECTION ==========
               _buildSection(
-                icon: Icons.link,
-                iconColor: const Color(0xFF60a5fa),
+                icon: FluentIcons.video_16_regular,
+                iconColor: const Color(0xFF3b82f6),
                 title: 'Video Source',
                 child: Column(
                   children: [
                     _buildSourceCard(
                       title: 'Phone Camera',
                       description: 'Use device camera for real-time monitoring',
-                      icon: Icons.phone_android,
+                      icon: FluentIcons.phone_12_regular,
                       isSelected: _videoSource == 'camera',
                       onTap: () {
                         setState(() => _videoSource = 'camera');
@@ -273,7 +309,7 @@ class _SettingsTabState extends State<SettingsTab> {
                     _buildSourceCard(
                       title: 'RTSP Camera',
                       description: 'Connect to IP camera via RTSP stream',
-                      icon: Icons.videocam,
+                      icon: FluentIcons.video_16_regular,
                       isSelected: _videoSource == 'rtsp',
                       onTap: () {
                         setState(() => _videoSource = 'rtsp');
@@ -292,7 +328,7 @@ class _SettingsTabState extends State<SettingsTab> {
                       },
                     ),
                     
-                    // RTSP Settings (when RTSP selected)
+                    // RTSP Settings - DYNAMIC BASED ON SUBSCRIPTION
                     if (_videoSource == 'rtsp') ...[
                       const SizedBox(height: 16),
                       Container(
@@ -302,29 +338,133 @@ class _SettingsTabState extends State<SettingsTab> {
                           borderRadius: BorderRadius.circular(16),
                         ),
                         child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            TextField(
-                              onChanged: (value) => appState.setRtspUrl(value),
-                              style: const TextStyle(color: Colors.white),
-                              decoration: InputDecoration(
-                                labelText: 'RTSP Stream URL',
-                                labelStyle: TextStyle(color: Colors.white.withOpacity(0.7)),
-                                hintText: 'rtsp://username:password@ip:port/stream',
-                                hintStyle: TextStyle(color: Colors.white.withOpacity(0.3)),
-                                filled: true,
-                                fillColor: Colors.white.withOpacity(0.05),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  borderSide: BorderSide(color: Colors.white.withOpacity(0.1)),
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.video_library,
+                                  color: const Color(0xFF60a5fa),
+                                  size: 20,
                                 ),
-                              ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'Configure ${subscriptionProvider.maxAllowedCameras} RTSP Cameras',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 12),
-                            Text(
-                              'Example: rtsp://admin:12345@192.168.1.100:554/stream1',
-                              style: TextStyle(
-                                color: Colors.white.withOpacity(0.4),
-                                fontSize: 12,
+                            const SizedBox(height: 16),
+                            
+                            // Dynamic camera inputs based on subscription
+                            ...List.generate(subscriptionProvider.maxAllowedCameras, (index) {
+                              return Container(
+                                margin: const EdgeInsets.only(bottom: 16),
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.02),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: Colors.white.withOpacity(0.1),
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Container(
+                                          width: 24,
+                                          height: 24,
+                                          decoration: BoxDecoration(
+                                            gradient: const LinearGradient(
+                                              colors: [Color(0xFF3b82f6), Color(0xFF2563eb)],
+                                            ),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: Center(
+                                            child: Text(
+                                              '${index + 1}',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: TextField(
+                                            controller: _cameraNameControllers[index],
+                                            style: const TextStyle(color: Colors.white, fontSize: 14),
+                                            decoration: InputDecoration(
+                                              labelText: 'Camera Name',
+                                              labelStyle: TextStyle(
+                                                color: Colors.white.withOpacity(0.5),
+                                                fontSize: 12,
+                                              ),
+                                              border: InputBorder.none,
+                                              contentPadding: EdgeInsets.zero,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    TextField(
+                                      controller: _rtspControllers[index],
+                                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                                      decoration: InputDecoration(
+                                        hintText: 'rtsp://username:password@ip:port/stream',
+                                        hintStyle: TextStyle(color: Colors.white.withOpacity(0.3), fontSize: 12),
+                                        filled: true,
+                                        fillColor: Colors.white.withOpacity(0.05),
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(12),
+                                          borderSide: BorderSide(color: Colors.white.withOpacity(0.1)),
+                                        ),
+                                        prefixIcon: Icon(
+                                          Icons.link,
+                                          color: const Color(0xFF60a5fa),
+                                          size: 16,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                            
+                            // Info box
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF3b82f6).withOpacity(0.1),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.info_outline,
+                                    color: Color(0xFF60a5fa),
+                                    size: 16,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Example: rtsp://admin:password@192.168.1.100:554/stream1',
+                                      style: TextStyle(
+                                        color: Colors.white.withOpacity(0.6),
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
@@ -332,7 +472,7 @@ class _SettingsTabState extends State<SettingsTab> {
                       ),
                     ],
                     
-                    // Video Upload (when upload selected)
+                    // Video Upload Settings
                     if (_videoSource == 'upload') ...[
                       const SizedBox(height: 16),
                       Container(
@@ -407,12 +547,12 @@ class _SettingsTabState extends State<SettingsTab> {
                                 child: const Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
-                                    Icon(Icons.folder_open, size: 20,color: Colors.white),
+                                    Icon(Icons.folder_open, size: 20),
                                     SizedBox(width: 8),
                                     Text(
                                       'Choose Video File',
                                       style: TextStyle(
-                                        fontWeight: FontWeight.w600,color: Colors.white
+                                        fontWeight: FontWeight.w600,
                                       ),
                                     ),
                                   ],
@@ -490,15 +630,27 @@ class _SettingsTabState extends State<SettingsTab> {
                               ),
                               child: ElevatedButton(
                                 onPressed: () {
-                                  if (_videoSource == 'rtsp' && appState.rtspUrl.isEmpty) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text('Please enter RTSP URL'),
-                                        backgroundColor: Color(0xFFef4444),
-                                      ),
-                                    );
-                                    return;
+                                  if (_videoSource == 'rtsp') {
+                                    // Check if all RTSP fields are filled
+                                    bool allFilled = true;
+                                    for (var controller in _rtspControllers) {
+                                      if (controller.text.isEmpty) {
+                                        allFilled = false;
+                                        break;
+                                      }
+                                    }
+                                    
+                                    if (!allFilled) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Please enter all RTSP URLs'),
+                                          backgroundColor: Color(0xFFef4444),
+                                        ),
+                                      );
+                                      return;
+                                    }
                                   }
+                                  
                                   if (_videoSource == 'upload' && appState.uploadedVideoPath == null) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       const SnackBar(
@@ -508,6 +660,7 @@ class _SettingsTabState extends State<SettingsTab> {
                                     );
                                     return;
                                   }
+                                  
                                   appState.setConnected(true);
                                 },
                                 style: ElevatedButton.styleFrom(
@@ -522,7 +675,7 @@ class _SettingsTabState extends State<SettingsTab> {
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     Icon(
-                                      _videoSource == 'upload' ? Icons.play_circle : Icons.play_circle,
+                                      _videoSource == 'upload' ? FluentIcons.save_16_regular : FluentIcons.save_16_regular,
                                       size: 20,color: Colors.white,
                                     ),
                                     const SizedBox(width: 8),
@@ -530,7 +683,7 @@ class _SettingsTabState extends State<SettingsTab> {
                                       _videoSource == 'upload'
                                           ? 'Start Video Test'
                                           : _videoSource == 'rtsp'
-                                              ? 'Connect RTSP Camera'
+                                              ? 'Connect RTSP Cameras'
                                               : 'Start Camera',
                                       style: const TextStyle(
                                         fontWeight: FontWeight.w600,color: Colors.white,
@@ -557,7 +710,7 @@ class _SettingsTabState extends State<SettingsTab> {
 
               // ========== DETECTION SETTINGS ==========
               _buildSection(
-                icon: Icons.shield,
+                icon: Icons.shield_outlined,
                 iconColor: const Color(0xFFa855f7),
                 title: 'Detection Settings',
                 child: Column(
