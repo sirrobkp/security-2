@@ -290,7 +290,7 @@ class _SettingsTabState extends State<SettingsTab> {
 
               // ========== VIDEO SOURCE SELECTION ==========
               _buildSection(
-                icon: FluentIcons.video_16_regular,
+                icon: FluentIcons.video_16_filled,
                 iconColor: const Color(0xFF3b82f6),
                 title: 'Video Source',
                 child: Column(
@@ -343,7 +343,7 @@ class _SettingsTabState extends State<SettingsTab> {
                             Row(
                               children: [
                                 Icon(
-                                  Icons.video_library,
+                                  FluentIcons.video_16_filled,
                                   color: const Color(0xFF60a5fa),
                                   size: 20,
                                 ),
@@ -675,7 +675,7 @@ class _SettingsTabState extends State<SettingsTab> {
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     Icon(
-                                      _videoSource == 'upload' ? FluentIcons.save_16_regular : FluentIcons.save_16_regular,
+                                      _videoSource == 'upload' ? FluentIcons.play_circle_16_filled : FluentIcons.play_circle_16_filled,
                                       size: 20,color: Colors.white,
                                     ),
                                     const SizedBox(width: 8),

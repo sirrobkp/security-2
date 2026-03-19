@@ -20,11 +20,32 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
   late Animation<double> _slideAnimation;
   int _currentIndex = 0;
   
+  // Define both regular and filled icons for each item
   final List<Map<String, dynamic>> _items = [
-    {'id': 'monitor', 'icon': FluentIcons.home_12_regular, 'label': 'Home'},
-    {'id': 'alerts', 'icon': FluentIcons.warning_12_filled, 'label': 'Alerts'},
-    {'id': 'settings', 'icon': FluentIcons.settings_20_regular, 'label': 'Settings'},
-    {'id': 'chat', 'icon': FluentIcons.chat_20_filled, 'label': 'Chat'},
+    {
+      'id': 'monitor', 
+      'icon_regular': FluentIcons.home_12_regular, 
+      'icon_filled': FluentIcons.home_12_filled, 
+      'label': 'Home'
+    },
+    {
+      'id': 'alerts', 
+      'icon_regular': FluentIcons.warning_12_regular, 
+      'icon_filled': FluentIcons.warning_12_filled, 
+      'label': 'Alerts'
+    },
+    {
+      'id': 'settings', 
+      'icon_regular': FluentIcons.settings_20_regular, 
+      'icon_filled': FluentIcons.settings_20_filled, 
+      'label': 'Settings'
+    },
+    {
+      'id': 'chat', 
+      'icon_regular': FluentIcons.person_12_regular, 
+      'icon_filled': FluentIcons.person_12_filled, 
+      'label': 'Profile'
+    },
   ];
 
   @override
@@ -98,7 +119,7 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
         borderRadius: BorderRadius.circular(32),
         child: Container(
           height: 70,
-          padding: const EdgeInsets.symmetric(horizontal: 16), // Add horizontal padding
+          padding: const EdgeInsets.symmetric(horizontal: 16),
           decoration: BoxDecoration(
             color: const Color(0xFF0a0e1a).withOpacity(0.7),
             border: Border(
@@ -108,7 +129,7 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
             ),
           ),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween, // Space between items
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: List.generate(_items.length, (index) {
               final item = _items[index];
               final bool isActive = index == _currentIndex;
@@ -123,13 +144,15 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
                   child: Container(
                     height: 70,
                     padding: const EdgeInsets.symmetric(vertical: 10),
-                    margin: const EdgeInsets.symmetric(horizontal: 4), // Add small margin between items
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        // Icon
+                        // Icon - Filled when active, regular when inactive
                         Icon(
-                          item['icon'] as IconData,
+                          isActive 
+                              ? item['icon_filled'] as IconData
+                              : item['icon_regular'] as IconData,
                           color: isActive
                               ? const Color(0xFF60a5fa)
                               : Colors.white.withOpacity(0.5),
