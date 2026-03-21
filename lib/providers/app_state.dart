@@ -1,13 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:convert';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../models/alert.dart';
 import '../models/phone_number.dart';
 import '../models/security_settings.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 class AppState extends ChangeNotifier {
+  final FirebaseFirestore _firestore = FirebaseFirestore.instanceFor(app: Firebase.app(),
+      databaseId: 'nixx', // Your new database ID
+  );
+  
   String _activeTab = 'monitor';
   bool _isConnected = false;
   String _rtspUrl = '';
+  String _videoSource = 'camera';
+  String? _uploadedVideoPath;
   Alert? _currentThreat;
   final List<Alert> _alertHistory = [];
   List<PhoneNumber> _phoneNumbers = [];
@@ -17,49 +27,21 @@ class AppState extends ChangeNotifier {
     'weapon': true,
   };
   
-  // New properties
   SecuritySettings _securitySettings = SecuritySettings();
   bool _isHomeMode = true;
   bool _isStreetMode = false;
   bool _isAudioAnalyzing = false;
   String _lastDetectedSound = '';
-
-  // Add these properties
-  bool _isInPocket = false;
-
   
-
-  // Getter
-  bool get isInPocket => _isInPocket;
-
-  // Setter
-  void setInPocket(bool inPocket) {
-    _isInPocket = inPocket;
-    notifyListeners();
-  }
-
-  String _videoSource = 'camera';
-  String? _uploadedVideoPath;
-
-  // Getters
-  String get videoSource => _videoSource;
-  String? get uploadedVideoPath => _uploadedVideoPath;
-
-  // Setters
-  void setVideoSource(String source) {
-    _videoSource = source;
-    notifyListeners();
-  }
-
-  void setUploadedVideoPath(String path) {
-    _uploadedVideoPath = path;
-    notifyListeners();
-  }
+  // RTSP Configs
+  List<Map<String, String>> _rtspConfigs = [];
 
   // Getters
   String get activeTab => _activeTab;
   bool get isConnected => _isConnected;
   String get rtspUrl => _rtspUrl;
+  String get videoSource => _videoSource;
+  String? get uploadedVideoPath => _uploadedVideoPath;
   Alert? get currentThreat => _currentThreat;
   List<Alert> get alertHistory => _alertHistory;
   List<PhoneNumber> get phoneNumbers => _phoneNumbers;
@@ -69,30 +51,93 @@ class AppState extends ChangeNotifier {
   bool get isStreetMode => _isStreetMode;
   bool get isAudioAnalyzing => _isAudioAnalyzing;
   String get lastDetectedSound => _lastDetectedSound;
+  List<Map<String, String>> get rtspConfigs => _rtspConfigs;
 
   AppState() {
     _loadSettings();
+    _loadFromFirestore();
+  }
+
+  Future<void> _loadFromFirestore() async {
+    try {
+      final userId = FirebaseAuth.instance.currentUser?.uid;
+      if (userId == null) return;
+      
+      final doc = await _firestore.collection('users').doc(userId).get();
+      if (doc.exists) {
+        final data = doc.data();
+        if (data != null) {
+          // Load phone numbers
+          final contacts = data['emergencyContacts'] as List? ?? [];
+          _phoneNumbers = contacts.map((c) => PhoneNumber.fromJson(c as Map<String, dynamic>)).toList();
+          
+          // Load RTSP configs with proper type conversion
+          final rtsp = data['rtspConfigs'] as List? ?? [];
+          _rtspConfigs = rtsp.map((item) {
+            final map = item as Map<String, dynamic>;
+            return {
+              'name': map['name']?.toString() ?? '',
+              'url': map['url']?.toString() ?? '',
+            };
+          }).toList();
+          
+          // Load other settings
+          _videoSource = data['videoSource']?.toString() ?? 'camera';
+          _uploadedVideoPath = data['uploadedVideoPath']?.toString();
+          _isHomeMode = data['isHomeMode'] ?? true;
+          _isStreetMode = !_isHomeMode;
+          
+          notifyListeners();
+          print('✅ Data loaded from Firestore: ${_rtspConfigs.length} RTSP configs');
+        }
+      }
+    } catch (e) {
+      print('❌ Error loading from Firestore: $e');
+    }
+  }
+
+  Future<void> _saveToFirestore() async {
+    try {
+      final userId = FirebaseAuth.instance.currentUser?.uid;
+      if (userId == null) return;
+      
+      // Convert List<Map<String, String>> to List<Map<String, dynamic>> for Firestore
+      final rtspConfigsForFirestore = _rtspConfigs.map((config) => {
+        'name': config['name'],
+        'url': config['url'],
+      } as Map<String, dynamic>).toList();
+      
+      await _firestore.collection('users').doc(userId).set({
+        'emergencyContacts': _phoneNumbers.map((p) => p.toJson()).toList(),
+        'rtspConfigs': rtspConfigsForFirestore,
+        'videoSource': _videoSource,
+        'uploadedVideoPath': _uploadedVideoPath,
+        'isHomeMode': _isHomeMode,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      
+      print('✅ Data saved to Firestore');
+    } catch (e) {
+      print('❌ Error saving to Firestore: $e');
+    }
   }
 
   Future<void> _loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
-    
-    // Load security settings
-    final settingsJson = prefs.getString('security_settings');
-    if (settingsJson != null) {
-      // Parse JSON and set _securitySettings
-    }
-    
-    // Load phone numbers
-    final numbersJson = prefs.getString('phone_numbers');
-    if (numbersJson != null) {
-      // Parse JSON and set _phoneNumbers
-    }
-    
+    _rtspUrl = prefs.getString('rtsp_url') ?? '';
+    _videoSource = prefs.getString('video_source') ?? 'camera';
+    _uploadedVideoPath = prefs.getString('uploaded_video_path');
+    _isHomeMode = prefs.getBool('is_home_mode') ?? true;
+    _isStreetMode = !_isHomeMode;
     notifyListeners();
   }
 
-  // Setters
+  void saveRtspConfigs(List<Map<String, String>> configs) {
+    _rtspConfigs = configs;
+    _saveToFirestore();
+    notifyListeners();
+  }
+
   void setActiveTab(String tab) {
     _activeTab = tab;
     notifyListeners();
@@ -105,6 +150,24 @@ class AppState extends ChangeNotifier {
 
   void setRtspUrl(String url) {
     _rtspUrl = url;
+    final prefs = SharedPreferences.getInstance();
+    prefs.then((pref) => pref.setString('rtsp_url', url));
+    notifyListeners();
+  }
+
+  void setVideoSource(String source) {
+    _videoSource = source;
+    _saveToFirestore();
+    final prefs = SharedPreferences.getInstance();
+    prefs.then((pref) => pref.setString('video_source', source));
+    notifyListeners();
+  }
+
+  void setUploadedVideoPath(String path) {
+    _uploadedVideoPath = path;
+    _saveToFirestore();
+    final prefs = SharedPreferences.getInstance();
+    prefs.then((pref) => pref.setString('uploaded_video_path', path));
     notifyListeners();
   }
 
@@ -112,7 +175,6 @@ class AppState extends ChangeNotifier {
     _currentThreat = threat;
     if (threat != null) {
       _alertHistory.insert(0, threat);
-      // Save to shared preferences
       _saveAlertHistory();
     }
     notifyListeners();
@@ -123,15 +185,17 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void addPhoneNumber(PhoneNumber phone) {
+  Future<void> addPhoneNumber(PhoneNumber phone) async {
     _phoneNumbers.add(phone);
-    _savePhoneNumbers();
+    await _saveToFirestore();
+    await _savePhoneNumbers();
     notifyListeners();
   }
 
-  void removePhoneNumber(String id) {
+  Future<void> removePhoneNumber(String id) async {
     _phoneNumbers.removeWhere((p) => p.id == id);
-    _savePhoneNumbers();
+    await _saveToFirestore();
+    await _savePhoneNumbers();
     notifyListeners();
   }
 
@@ -144,6 +208,7 @@ class AppState extends ChangeNotifier {
         isPrimary: p.id == id,
       );
     }).toList();
+    _saveToFirestore();
     _savePhoneNumbers();
     notifyListeners();
   }
@@ -159,13 +224,15 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  // New methods
   void setHomeMode(bool enabled) {
     _isHomeMode = enabled;
     _isStreetMode = !enabled;
     _securitySettings.homeModeEnabled = enabled;
     _securitySettings.streetModeEnabled = !enabled;
     _saveSecuritySettings();
+    _saveToFirestore();
+    final prefs = SharedPreferences.getInstance();
+    prefs.then((pref) => pref.setBool('is_home_mode', enabled));
     notifyListeners();
   }
 
@@ -175,6 +242,9 @@ class AppState extends ChangeNotifier {
     _securitySettings.streetModeEnabled = enabled;
     _securitySettings.homeModeEnabled = !enabled;
     _saveSecuritySettings();
+    _saveToFirestore();
+    final prefs = SharedPreferences.getInstance();
+    prefs.then((pref) => pref.setBool('is_home_mode', !enabled));
     notifyListeners();
   }
 
@@ -227,19 +297,20 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Save methods
   Future<void> _savePhoneNumbers() async {
     final prefs = await SharedPreferences.getInstance();
-    // Convert to JSON and save
+    final jsonList = _phoneNumbers.map((p) => p.toJson()).toList();
+    await prefs.setString('phone_numbers', jsonEncode(jsonList));
   }
 
   Future<void> _saveAlertHistory() async {
     final prefs = await SharedPreferences.getInstance();
-    // Convert to JSON and save
+    final jsonList = _alertHistory.map((a) => a.toJson()).toList();
+    await prefs.setString('alert_history', jsonEncode(jsonList));
   }
 
   Future<void> _saveSecuritySettings() async {
     final prefs = await SharedPreferences.getInstance();
-    // Convert to JSON and save
+    await prefs.setString('security_settings', jsonEncode(_securitySettings.toJson()));
   }
 }

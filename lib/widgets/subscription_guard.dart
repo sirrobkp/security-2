@@ -4,7 +4,7 @@ import '../providers/auth_provider.dart';
 import '../providers/subscription_provider.dart';
 import '../models/subscription_model.dart';
 
-class SubscriptionGuard extends StatelessWidget {
+class SubscriptionGuard extends StatefulWidget {
   final Widget child;
   final bool requiresSubscription;
 
@@ -15,7 +15,169 @@ class SubscriptionGuard extends StatelessWidget {
   });
 
   @override
+  State<SubscriptionGuard> createState() => _SubscriptionGuardState();
+}
+
+class _SubscriptionGuardState extends State<SubscriptionGuard> {
+  bool _isLoading = true;
+  bool _hasError = false;
+  String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSubscription();
+  }
+
+  Future<void> _loadSubscription() async {
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    final subProvider = Provider.of<SubscriptionProvider>(context, listen: false);
+    
+    if (!authProvider.isAuthenticated) {
+      setState(() {
+        _isLoading = false;
+        _hasError = false;
+      });
+      return;
+    }
+
+    try {
+      await subProvider.loadSubscription(authProvider.currentUser!.uid);
+      setState(() {
+        _isLoading = false;
+        _hasError = false;
+      });
+    } catch (e) {
+      print('❌ Error loading subscription: $e');
+      setState(() {
+        _isLoading = false;
+        _hasError = true;
+        _errorMessage = e.toString();
+      });
+    }
+  }
+
+  Future<void> _refresh() async {
+    setState(() {
+      _isLoading = true;
+      _hasError = false;
+    });
+    await _loadSubscription();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    if (_isLoading) {
+      return const Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              CircularProgressIndicator(
+                color: Color(0xFF3b82f6),
+              ),
+              SizedBox(height: 16),
+              Text(
+                'Loading your subscription...',
+                style: TextStyle(color: Colors.white70),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (_hasError) {
+      return Scaffold(
+        body: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Color(0xFF0a0e1a),
+                Color(0xFF111827),
+              ],
+            ),
+          ),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFef4444).withOpacity(0.2),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.error_outline,
+                      color: Color(0xFFf87171),
+                      size: 64,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  const Text(
+                    'Error Loading Subscription',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    _errorMessage ?? 'Please check your internet connection and try again',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white.withOpacity(0.7),
+                      fontSize: 14,
+                    ),
+                  ),
+                  const SizedBox(height: 32),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 56,
+                    child: ElevatedButton(
+                      onPressed: _refresh,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF3b82f6),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      child: const Text(
+                        'Retry',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextButton(
+                    onPressed: () {
+                      Provider.of<AuthProvider>(context, listen: false).signOut();
+                    },
+                    child: const Text(
+                      'Sign Out',
+                      style: TextStyle(
+                        color: Color(0xFF60a5fa),
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Consumer2<AuthProvider, SubscriptionProvider>(
       builder: (context, authProvider, subProvider, _) {
         // If user not authenticated, show auth required
@@ -24,12 +186,12 @@ class SubscriptionGuard extends StatelessWidget {
         }
 
         // If subscription required but not active, show plan selection
-        if (requiresSubscription && !subProvider.hasActiveSubscription) {
+        if (widget.requiresSubscription && !subProvider.hasActiveSubscription) {
           return _buildPlanSelection(context, authProvider, subProvider);
         }
 
         // All good, show the protected content
-        return child;
+        return widget.child;
       },
     );
   }
@@ -428,37 +590,56 @@ class SubscriptionGuard extends StatelessWidget {
     SubscriptionProvider subProvider,
     SubscriptionTier tier,
   ) async {
-    // Process payment (no loading indicator)
+    // Show loading
+    if (!context.mounted) return;
+    
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => const Center(
+        child: CircularProgressIndicator(
+          color: Color(0xFF3b82f6),
+        ),
+      ),
+    );
+
+    // Process payment
     final success = await subProvider.processPayment(
       authProvider: authProvider,
       tier: tier,
       paymentMethod: 'simulation',
     );
 
+    // Close loading
+    if (context.mounted) Navigator.pop(context);
+
     if (success && context.mounted) {
-      // Show success message
+      // Show success
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('✅ ${tier.toString().split('.').last} subscription activated!'),
+          content: Text('${tier.toString().split('.').last} subscription activated!'),
           backgroundColor: const Color(0xFF22c55e),
           behavior: SnackBarBehavior.floating,
           duration: const Duration(seconds: 2),
         ),
       );
       
-      // Small delay to show the message
-      await Future.delayed(const Duration(milliseconds: 500));
+      // Wait a moment then reload subscription
+      await Future.delayed(const Duration(seconds: 1));
       
       if (context.mounted) {
-        // Just pop back - the guard will re-evaluate and show home screen
-        Navigator.pop(context);
+        // Reload subscription
+        await subProvider.loadSubscription(authProvider.currentUser!.uid);
+        
+        // Force rebuild
+        setState(() {});
       }
       
     } else if (context.mounted) {
-      // Show error message
+      // Show error
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('❌ ${subProvider.errorMessage ?? 'Payment failed'}'),
+          content: Text(subProvider.errorMessage ?? 'Payment failed'),
           backgroundColor: const Color(0xFFef4444),
           behavior: SnackBarBehavior.floating,
         ),

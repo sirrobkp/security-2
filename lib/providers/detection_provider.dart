@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
@@ -34,51 +35,13 @@ class DetectionProvider extends ChangeNotifier {
   double get motionIntensity => _motionIntensity;
 
   Future<void> initialize() async {
-    // Don't set loading state during potential build phase
     try {
       // Initialize services
       await _homeModeService.initialize();
       await _streetModeService.initialize();
       
       // Set up callbacks
-      void _setupCallbacks() {
-        // Home mode callbacks
-        _homeModeService.onMotionDetected = (hasMotion) {
-          _isMotionDetected = hasMotion;
-          _motionIntensity = hasMotion ? 0.8 : 0.0;
-          notifyListeners();
-        };
-        
-        _homeModeService.onObjectsDetected = (detections) {
-          _handleThreatDetections(detections);
-        };
-        
-        // Street mode callbacks - ALL RESTORED
-        _streetModeService.onSoundDetected = (soundType) {
-          _appState?.setLastDetectedSound(soundType);
-          _triggerSoundAlert(soundType);
-        };
-        
-        _streetModeService.onPanicDetected = () {
-          _triggerPanicAlert();
-        };
-        
-        _streetModeService.onPocketStateChanged = (inPocket) { // RESTORED
-          print('📱 Pocket state changed: $inPocket');
-          // You can use this to adjust sensitivity or trigger actions
-          if (inPocket) {
-            // Phone is in pocket - maybe reduce screen brightness
-            // Or enable power saving mode
-          } else {
-            // Phone is out of pocket - normal operation
-          }
-        };
-        
-        // Alert service callback
-        _alertService.onAlertCreated = (alert) {
-          _appState?.setCurrentThreat(alert);
-        };
-      }
+      _setupCallbacks();
       
       // Initialize camera - do this after a short delay
       Future.microtask(() async {
@@ -123,14 +86,14 @@ class DetectionProvider extends ChangeNotifier {
       _handleThreatDetections(detections);
     };
     
-    // Street mode callbacks
-    _streetModeService.onSoundDetected = (soundType) {
+    // Street mode callbacks - with audio file
+    _streetModeService.onSoundDetected = (soundType, File? audioFile) {
       _appState?.setLastDetectedSound(soundType);
-      _triggerSoundAlert(soundType);
+      _triggerSoundAlert(soundType, audioFile);
     };
     
     _streetModeService.onPanicDetected = () {
-      _triggerPanicAlert(); // This is now defined below
+      _triggerPanicAlert();
     };
     
     _streetModeService.onPocketStateChanged = (inPocket) {
@@ -173,7 +136,7 @@ class DetectionProvider extends ChangeNotifier {
         });
       } else {
         // Street mode: Start all sensors
-        _streetModeService.startMonitoring(); // Removed await since it's not async
+        _streetModeService.startMonitoring();
         
         // Also run camera for visual verification
         await _cameraController!.startImageStream((CameraImage image) {
@@ -210,7 +173,7 @@ class DetectionProvider extends ChangeNotifier {
     }
   }
 
-  void _triggerSoundAlert(String soundType) {
+  void _triggerSoundAlert(String soundType, [File? audioFile]) {
     String alertType;
     switch (soundType) {
       case 'gunshot':
@@ -227,10 +190,10 @@ class DetectionProvider extends ChangeNotifier {
     _triggerAlert(
       type: alertType,
       confidence: 85,
+      audioFile: audioFile,
     );
   }
 
-  // Fixed: Added this missing method
   void _triggerPanicAlert() {
     _triggerAlert(
       type: 'intrusion',
@@ -238,7 +201,6 @@ class DetectionProvider extends ChangeNotifier {
     );
   }
 
-  // Fixed: Added this missing method for public access
   void triggerPanicAlert() {
     _triggerPanicAlert();
   }
@@ -246,6 +208,7 @@ class DetectionProvider extends ChangeNotifier {
   Future<void> _triggerAlert({
     required String type,
     required int confidence,
+    File? audioFile,
   }) async {
     if (_appState == null) return;
     
@@ -267,6 +230,7 @@ class DetectionProvider extends ChangeNotifier {
       confidence: confidence,
       phoneNumbers: _appState!.phoneNumbers,
       snapshot: snapshot,
+      audioFile: audioFile,
       playSound: _appState!.securitySettings.soundAlarmEnabled,
     );
   }

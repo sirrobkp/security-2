@@ -1,14 +1,19 @@
 import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
+import 'dart:io';
+import 'package:flutter/material.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:flutter_sound/flutter_sound.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:tflite_flutter/tflite_flutter.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:proximity_sensor/proximity_sensor.dart';
 
 class StreetModeService {
   // Sensors
   StreamSubscription<AccelerometerEvent>? _accelerometerSubscription;
+  StreamSubscription<int>? _proximitySubscription;
   
   // Audio
   FlutterSoundRecorder? _audioRecorder;
@@ -33,16 +38,19 @@ class StreetModeService {
   double _currentAcceleration = 0.0;
   bool _isInPocket = false;
   String _lastDetectedSound = '';
+  File? _currentAudioFile;
+  bool _isRecordingForAlert = false;
+  int _proximityValue = 0;
   
   // For pocket detection - store recent acceleration values
   final List<double> _recentAccelerations = [];
-  static const int _maxSamples = 30; // Store last 3 seconds (assuming 10Hz sampling)
+  static const int _maxSamples = 30;
   
   // Thresholds
   double _panicThreshold = 15.0;
   
   // Callbacks
-  Function(String soundType)? onSoundDetected;
+  Function(String soundType, File? audioFile)? onSoundDetected;
   Function()? onPanicDetected;
   Function(bool inPocket)? onPocketStateChanged;
   
@@ -50,10 +58,10 @@ class StreetModeService {
   double get currentAcceleration => _currentAcceleration;
   bool get isInPocket => _isInPocket;
   String get lastDetectedSound => _lastDetectedSound;
+  int get proximityValue => _proximityValue;
   
   Future<bool> initialize() async {
     try {
-      // Request permissions
       await Permission.sensors.request();
       var micStatus = await Permission.microphone.request();
       
@@ -62,12 +70,22 @@ class StreetModeService {
         return false;
       }
       
-      // Load sound classification model
       await _loadSoundModel();
       
-      // Initialize audio recorder
       _audioRecorder = FlutterSoundRecorder();
       await _audioRecorder!.openRecorder();
+      
+      // Check proximity sensor availability
+      try {
+        _proximitySubscription = ProximitySensor.events.listen((int distance) {
+          _proximityValue = distance;
+          print('📱 Proximity: ${distance == 0 ? "NEAR (in pocket)" : "FAR (out of pocket)"}');
+          _updatePocketState();
+        });
+        print('✅ Proximity sensor initialized');
+      } catch (e) {
+        print('⚠️ Proximity sensor not available: $e');
+      }
       
       print('✅ Street Mode Service initialized');
       return true;
@@ -91,76 +109,67 @@ class StreetModeService {
   void startMonitoring() {
     print('🎯 Starting street mode monitoring...');
     
-    // Start accelerometer monitoring
     _accelerometerSubscription = accelerometerEvents.listen((AccelerometerEvent event) {
-      // Calculate magnitude of acceleration
       _currentAcceleration = sqrt(
         event.x * event.x + event.y * event.y + event.z * event.z
       );
       
-      // Store recent acceleration for pocket detection
       _recentAccelerations.add(_currentAcceleration);
       if (_recentAccelerations.length > _maxSamples) {
         _recentAccelerations.removeAt(0);
       }
       
-      // Check for panic (sudden high acceleration)
       if (_currentAcceleration > _panicThreshold) {
         print('🚨 Panic detected! Acceleration: ${_currentAcceleration.toStringAsFixed(1)}');
         onPanicDetected?.call();
       }
       
-      // Detect pocket state based on acceleration patterns
-      _detectPocketState();
+      _updatePocketState();
     });
     
-    // Start audio analysis
     _startAudioAnalysis();
   }
   
-  void _detectPocketState() {
-    if (_recentAccelerations.length < 10) return; // Need enough samples
-    
+  void _updatePocketState() {
     bool wasInPocket = _isInPocket;
     
-    // Calculate average acceleration over recent samples
-    double avgAccel = _recentAccelerations.reduce((a, b) => a + b) / _recentAccelerations.length;
+    // Combine multiple signals for pocket detection
+    bool proximityNear = _proximityValue == 0;
     
-    // Calculate variance (how much acceleration is changing)
+    // Calculate acceleration-based detection
+    if (_recentAccelerations.length < 10) return;
+    
+    double avgAccel = _recentAccelerations.reduce((a, b) => a + b) / _recentAccelerations.length;
     double variance = _recentAccelerations
         .map((a) => pow(a - avgAccel, 2))
         .reduce((a, b) => a + b) / _recentAccelerations.length;
     
-    // Pocket detection logic:
-    // - When in pocket, acceleration is generally low but has some variation (walking)
-    // - When out of pocket and still, variance is very low
-    // - When in use, variance is high (picking up, moving around)
+    bool lowMovement = avgAccel < 1.5;
+    bool moderateVariance = variance > 0.2 && variance < 0.8;
+    bool veryLowVariance = variance < 0.1;
     
-    if (avgAccel < 1.5) {
-      // Low acceleration - either still or in pocket
-      if (variance > 0.2 && variance < 0.8) {
-        // Moderate variance with low acceleration = in pocket while walking
+    // Proximity sensor is most reliable when available
+    if (proximityNear) {
+      _isInPocket = true;
+    } else {
+      // Fallback to acceleration-based detection
+      if (lowMovement && moderateVariance) {
         _isInPocket = true;
-      } else if (variance < 0.1) {
-        // Very low variance with low acceleration = device sitting still (not in pocket)
+      } else if (lowMovement && veryLowVariance) {
         _isInPocket = false;
       } else {
-        // High variance with low acceleration = being handled
         _isInPocket = false;
       }
-    } else {
-      // High acceleration - device is being used actively
-      _isInPocket = false;
     }
     
-    // Special case: if acceleration is very low for extended period, probably not in pocket
-    if (avgAccel < 0.3 && variance < 0.05) {
-      _isInPocket = false; // Device is resting on a table
+    // Special case: device on table
+    if (avgAccel < 0.3 && variance < 0.05 && !proximityNear) {
+      _isInPocket = false;
     }
     
     if (wasInPocket != _isInPocket) {
       print('📱 Pocket state changed: ${_isInPocket ? 'In pocket' : 'Out of pocket'}');
-      print('   Avg Accel: ${avgAccel.toStringAsFixed(2)}, Variance: ${variance.toStringAsFixed(3)}');
+      print('   Proximity: ${proximityNear ? "NEAR" : "FAR"}, Accel: ${avgAccel.toStringAsFixed(2)}, Variance: ${variance.toStringAsFixed(3)}');
       onPocketStateChanged?.call(_isInPocket);
     }
   }
@@ -188,8 +197,6 @@ class StreetModeService {
         }
       });
       
-      print('🎤 Audio analysis started');
-      
     } catch (e) {
       print('❌ Failed to start audio analysis: $e');
     }
@@ -212,6 +219,38 @@ class StreetModeService {
       samples[i] = sample / 32768.0;
     }
     return samples;
+  }
+  
+  Future<File?> _recordAudioForAlert() async {
+    if (_isRecordingForAlert) return null;
+    _isRecordingForAlert = true;
+    
+    try {
+      final directory = await getTemporaryDirectory();
+      final filePath = '${directory.path}/alert_audio_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      final audioFile = File(filePath);
+      
+      await _audioRecorder?.stopRecorder();
+      
+      await _audioRecorder!.startRecorder(
+        toFile: filePath,
+        codec: Codec.aacMP4,
+      );
+      
+      await Future.delayed(const Duration(seconds: 5));
+      
+      await _audioRecorder!.stopRecorder();
+      
+      _startAudioAnalysis();
+      
+      return audioFile;
+      
+    } catch (e) {
+      print('❌ Failed to record audio: $e');
+      return null;
+    } finally {
+      _isRecordingForAlert = false;
+    }
   }
   
   void _analyzeAudioWithModel() {
@@ -246,7 +285,10 @@ class StreetModeService {
           if (detectedSound != _lastDetectedSound) {
             _lastDetectedSound = detectedSound;
             print('🔊 Sound detected: $detectedSound (${(maxConfidence * 100).round()}%)');
-            onSoundDetected?.call(detectedSound);
+            
+            _recordAudioForAlert().then((audioFile) {
+              onSoundDetected?.call(detectedSound, audioFile);
+            });
           }
         }
       }
@@ -264,6 +306,7 @@ class StreetModeService {
     print('🛑 Stopping street mode monitoring...');
     
     _accelerometerSubscription?.cancel();
+    _proximitySubscription?.cancel();
     _analysisTimer?.cancel();
     _audioSubscription?.cancel();
     _audioRecorder?.stopRecorder();

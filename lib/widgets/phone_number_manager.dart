@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/phone_number.dart';
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 
 class PhoneNumberManager extends StatefulWidget {
   final List<PhoneNumber> phoneNumbers;
@@ -21,6 +22,7 @@ class PhoneNumberManager extends StatefulWidget {
 
 class _PhoneNumberManagerState extends State<PhoneNumberManager> {
   bool _isAdding = false;
+  bool _isSaving = false;
   final _nameController = TextEditingController();
   final _numberController = TextEditingController();
 
@@ -67,7 +69,7 @@ class _PhoneNumberManagerState extends State<PhoneNumberManager> {
                 ],
               ),
               IconButton(
-                onPressed: () => setState(() => _isAdding = !_isAdding),
+                onPressed: _isSaving ? null : () => setState(() => _isAdding = !_isAdding),
                 icon: Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
@@ -93,7 +95,6 @@ class _PhoneNumberManagerState extends State<PhoneNumberManager> {
           ),
           const SizedBox(height: 16),
 
-          // Add Form
           if (_isAdding) ...[
             Container(
               padding: const EdgeInsets.all(16),
@@ -144,7 +145,7 @@ class _PhoneNumberManagerState extends State<PhoneNumberManager> {
                   SizedBox(
                     width: double.infinity,
                     child: ElevatedButton(
-                      onPressed: _handleAdd,
+                      onPressed: _isSaving ? null : _handleAdd,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF3b82f6),
                         padding: const EdgeInsets.symmetric(vertical: 12),
@@ -152,8 +153,16 @@ class _PhoneNumberManagerState extends State<PhoneNumberManager> {
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      child: const Text('Add Number',
-                      style: TextStyle(color: Colors.white))
+                      child: _isSaving
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Text('Add Number', style: TextStyle(color: Colors.white)),
                     ),
                   ),
                 ],
@@ -162,7 +171,6 @@ class _PhoneNumberManagerState extends State<PhoneNumberManager> {
             const SizedBox(height: 16),
           ],
 
-          // Phone List
           if (widget.phoneNumbers.isEmpty)
             Center(
               child: Column(
@@ -268,9 +276,9 @@ class _PhoneNumberManagerState extends State<PhoneNumberManager> {
                       ),
                     const SizedBox(width: 8),
                     IconButton(
-                      onPressed: () => widget.onRemove(phone.id),
+                      onPressed: _isSaving ? null : () => _handleRemove(phone.id),
                       icon: const Icon(
-                        Icons.delete_outline,
+                        FluentIcons.delete_12_regular,
                         color: Color(0xFFf87171),
                         size: 20,
                       ),
@@ -284,10 +292,21 @@ class _PhoneNumberManagerState extends State<PhoneNumberManager> {
     );
   }
 
-  void _handleAdd() {
-    if (_nameController.text.trim().isNotEmpty &&
-        _numberController.text.trim().isNotEmpty) {
-      widget.onAdd(
+  Future<void> _handleAdd() async {
+    if (_nameController.text.trim().isEmpty || _numberController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please fill in all fields'),
+          backgroundColor: Color(0xFFef4444),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    
+    try {
+      await widget.onAdd(
         PhoneNumber(
           id: DateTime.now().millisecondsSinceEpoch.toString(),
           name: _nameController.text.trim(),
@@ -295,9 +314,51 @@ class _PhoneNumberManagerState extends State<PhoneNumberManager> {
           isPrimary: widget.phoneNumbers.isEmpty,
         ),
       );
+      
       _nameController.clear();
       _numberController.clear();
-      setState(() => _isAdding = false);
+      setState(() {
+        _isAdding = false;
+        _isSaving = false;
+      });
+      
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Emergency contact added'),
+          backgroundColor: Color(0xFF22c55e),
+        ),
+      );
+    } catch (e) {
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to add contact: $e'),
+          backgroundColor: Color(0xFFef4444),
+        ),
+      );
+    }
+  }
+
+  Future<void> _handleRemove(String id) async {
+    setState(() => _isSaving = true);
+    
+    try {
+      await widget.onRemove(id);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Emergency contact removed'),
+          backgroundColor: Color(0xFF22c55e),
+        ),
+      );
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to remove contact: $e'),
+          backgroundColor: Color(0xFFef4444),
+        ),
+      );
+    } finally {
+      setState(() => _isSaving = false);
     }
   }
 

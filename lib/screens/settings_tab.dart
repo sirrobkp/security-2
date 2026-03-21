@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:file_picker/file_picker.dart';
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../providers/app_state.dart';
 import '../providers/detection_provider.dart';
 import '../providers/subscription_provider.dart';
@@ -24,6 +26,7 @@ class _SettingsTabState extends State<SettingsTab> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initRtspControllers();
+      _loadSavedRtspConfigs();
     });
   }
 
@@ -38,6 +41,55 @@ class _SettingsTabState extends State<SettingsTab> {
       _rtspControllers.add(TextEditingController());
       _cameraNameControllers.add(TextEditingController(text: 'Camera ${i + 1}'));
     }
+  }
+
+  Future<void> _loadSavedRtspConfigs() async {
+    // First try to load from AppState (which gets from Firestore)
+    final appState = Provider.of<AppState>(context, listen: false);
+    final firestoreConfigs = appState.rtspConfigs;
+    
+    if (firestoreConfigs.isNotEmpty) {
+      print('📦 Loading RTSP configs from Firestore: $firestoreConfigs');
+      for (int i = 0; i < firestoreConfigs.length && i < _rtspControllers.length; i++) {
+        _rtspControllers[i].text = firestoreConfigs[i]['url'] ?? '';
+        _cameraNameControllers[i].text = firestoreConfigs[i]['name'] ?? 'Camera ${i + 1}';
+      }
+      setState(() {});
+      return;
+    }
+    
+    // Fallback to SharedPreferences if no Firestore data
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString('rtsp_configs');
+    if (saved != null) {
+      final configs = List<Map<String, String>>.from(jsonDecode(saved));
+      print('📦 Loading RTSP configs from SharedPreferences: $configs');
+      for (int i = 0; i < configs.length && i < _rtspControllers.length; i++) {
+        _rtspControllers[i].text = configs[i]['url'] ?? '';
+        _cameraNameControllers[i].text = configs[i]['name'] ?? 'Camera ${i + 1}';
+      }
+      setState(() {});
+    }
+  }
+
+  Future<void> _saveRtspConfigs() async {
+    final configs = <Map<String, String>>[];
+    for (int i = 0; i < _rtspControllers.length; i++) {
+      configs.add({
+        'name': _cameraNameControllers[i].text,
+        'url': _rtspControllers[i].text,
+      });
+    }
+    
+    // Save to SharedPreferences (local backup)
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('rtsp_configs', jsonEncode(configs));
+    
+    // Save to Firestore via AppState
+    final appState = Provider.of<AppState>(context, listen: false);
+    appState.saveRtspConfigs(configs);
+    
+    print('✅ RTSP configs saved: $configs');
   }
 
   @override
@@ -629,7 +681,7 @@ class _SettingsTabState extends State<SettingsTab> {
                                 borderRadius: BorderRadius.circular(16),
                               ),
                               child: ElevatedButton(
-                                onPressed: () {
+                                onPressed: () async {
                                   if (_videoSource == 'rtsp') {
                                     // Check if all RTSP fields are filled
                                     bool allFilled = true;
@@ -649,6 +701,11 @@ class _SettingsTabState extends State<SettingsTab> {
                                       );
                                       return;
                                     }
+                                    
+                                    // Save RTSP configs to Firestore and local
+                                    await _saveRtspConfigs();
+                                    
+                                    print('✅ RTSP configs saved');
                                   }
                                   
                                   if (_videoSource == 'upload' && appState.uploadedVideoPath == null) {
@@ -675,8 +732,9 @@ class _SettingsTabState extends State<SettingsTab> {
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     Icon(
-                                      _videoSource == 'upload' ? FluentIcons.play_circle_16_filled : FluentIcons.play_circle_16_filled,
-                                      size: 20,color: Colors.white,
+                                      _videoSource == 'upload' ? Icons.play_arrow : FluentIcons.link_16_filled,
+                                      size: 20,
+                                      color: Colors.white,
                                     ),
                                     const SizedBox(width: 8),
                                     Text(
@@ -686,7 +744,8 @@ class _SettingsTabState extends State<SettingsTab> {
                                               ? 'Connect RTSP Cameras'
                                               : 'Start Camera',
                                       style: const TextStyle(
-                                        fontWeight: FontWeight.w600,color: Colors.white,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.white,
                                       ),
                                     ),
                                   ],

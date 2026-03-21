@@ -8,7 +8,7 @@ import 'auth_provider.dart';
 class SubscriptionProvider extends ChangeNotifier {
   final FirebaseFirestore _firestore = FirebaseFirestore.instanceFor(app: Firebase.app(),
       databaseId: 'nixx', // Your new database ID
-    );
+  );
   bool _isProcessing = false;
   String? _errorMessage;
   SubscriptionModel? _currentSubscription;
@@ -56,7 +56,7 @@ class SubscriptionProvider extends ChangeNotifier {
     try {
       print('💰 Processing payment for tier: $tier');
       
-      // Simulate payment (replace with actual payment processing)
+      // Simulate payment
       await Future.delayed(const Duration(seconds: 2));
 
       // Create subscription
@@ -67,9 +67,8 @@ class SubscriptionProvider extends ChangeNotifier {
       );
 
       print('📝 Creating subscription: ${subscription.id}');
-      print('📊 Subscription data: ${subscription.toJson()}');
 
-      // Save to Firestore with merge option to avoid conflicts
+      // Save to Firestore
       await _firestore
           .collection('subscriptions')
           .doc(subscription.id)
@@ -77,50 +76,29 @@ class SubscriptionProvider extends ChangeNotifier {
 
       print('✅ Subscription saved to Firestore');
 
-      // Update user's current subscription
-      final userUpdateData = {
-        'currentSubscriptionId': subscription.id,
-        'subscriptionTier': tier.index,
-        'maxCameras': subscription.maxCameras,
-        'subscriptionExpiry': subscription.expiryDate.toIso8601String(),
-        'isSubscribed': true,
-        'updatedAt': FieldValue.serverTimestamp(),
-      };
-
-      print('📝 Updating user document: $userUpdateData');
-
+      // Update user document
       await _firestore
           .collection('users')
           .doc(authProvider.currentUser!.uid)
-          .set(userUpdateData, SetOptions(merge: true));
+          .set({
+            'currentSubscriptionId': subscription.id,
+            'subscriptionTier': tier.index,
+            'maxCameras': subscription.maxCameras,
+            'subscriptionExpiry': subscription.expiryDate.toIso8601String(),
+            'isSubscribed': true,
+            'updatedAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
 
       print('✅ User document updated');
-
-      // Verify the update
-      final verifyUserDoc = await _firestore
-          .collection('users')
-          .doc(authProvider.currentUser!.uid)
-          .get();
-
-      if (verifyUserDoc.exists) {
-        print('✅ Verified user document exists');
-        print('📊 User data: ${verifyUserDoc.data()}');
-      } else {
-        print('❌ User document not found after update');
-      }
 
       // Set current subscription
       _currentSubscription = subscription;
       
-      // Force refresh user data in auth provider
+      // Force refresh auth provider
       await authProvider.checkAuthState();
       
       print('✅ Subscription process complete');
-      // Force a refresh of auth provider
-      await authProvider.refreshUserData();
       return true;
-
-      
       
     } catch (e) {
       print('❌ Payment error: $e');
@@ -144,11 +122,12 @@ class SubscriptionProvider extends ChangeNotifier {
     );
   }
 
-  // Load current subscription
+  // Load current subscription - IMPROVED to always check Firestore
   Future<void> loadSubscription(String userId) async {
     try {
       print('📦 Loading subscription for user: $userId');
       
+      // First, check if user has subscription in their document
       final userDoc = await _firestore.collection('users').doc(userId).get();
       
       if (!userDoc.exists) {
@@ -160,16 +139,18 @@ class SubscriptionProvider extends ChangeNotifier {
 
       final userData = userDoc.data();
       final subscriptionId = userData?['currentSubscriptionId'];
+      final isSubscribed = userData?['isSubscribed'] ?? false;
       
-      if (subscriptionId == null) {
-        print('ℹ️ No subscription ID found for user');
+      print('📊 User data: isSubscribed=$isSubscribed, subscriptionId=$subscriptionId');
+      
+      if (subscriptionId == null || !isSubscribed) {
+        print('ℹ️ No active subscription found');
         _currentSubscription = null;
         notifyListeners();
         return;
       }
 
-      print('📄 Found subscription ID: $subscriptionId');
-      
+      // Load the full subscription details
       final subDoc = await _firestore
           .collection('subscriptions')
           .doc(subscriptionId)
@@ -180,6 +161,16 @@ class SubscriptionProvider extends ChangeNotifier {
         print('✅ Subscription loaded: ${_currentSubscription?.tier}');
         print('📊 Expiry: ${_currentSubscription?.expiryDate}');
         print('📊 Valid: ${_currentSubscription?.isValid}');
+        
+        // Check if expired
+        if (!_currentSubscription!.isValid) {
+          print('⚠️ Subscription expired');
+          _currentSubscription = null;
+          // Update user document
+          await _firestore.collection('users').doc(userId).update({
+            'isSubscribed': false,
+          });
+        }
       } else {
         print('❌ Subscription document not found');
         _currentSubscription = null;

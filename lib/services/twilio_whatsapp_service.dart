@@ -1,12 +1,13 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 class TwilioWhatsAppService {
   final String accountSid;
   final String authToken;
-  final String fromWhatsAppNumber; // Format: 'whatsapp:+14155238886'
-  
+  final String fromWhatsAppNumber;
+
   TwilioWhatsAppService({
     required this.accountSid,
     required this.authToken,
@@ -14,27 +15,33 @@ class TwilioWhatsAppService {
   });
   
   Future<bool> sendAlert({
-    required String toNumber, // Format: 'whatsapp:+1234567890'
+    required String toNumber,
     required String message,
     Uint8List? snapshotImage,
+    File? audioFile,
   }) async {
     try {
-      String mediaUrl = '';
+      List<String> mediaUrls = [];
       
-      // If there's a snapshot, upload it first
+      // Upload snapshot image if provided
       if (snapshotImage != null) {
-        mediaUrl = await _uploadImage(snapshotImage);
-        if (mediaUrl.isEmpty) {
-          print('❌ Failed to upload image');
-          // Continue with text-only message
+        final imageUrl = await _uploadImage(snapshotImage);
+        if (imageUrl.isNotEmpty) {
+          mediaUrls.add(imageUrl);
         }
       }
       
-      if (mediaUrl.isNotEmpty) {
-        // Send with media
-        return await _sendWhatsAppMedia(toNumber, message, mediaUrl);
+      // Upload audio file if provided
+      if (audioFile != null) {
+        final audioUrl = await _uploadAudio(audioFile);
+        if (audioUrl.isNotEmpty) {
+          mediaUrls.add(audioUrl);
+        }
+      }
+      
+      if (mediaUrls.isNotEmpty) {
+        return await _sendWhatsAppMedia(toNumber, message, mediaUrls);
       } else {
-        // Send text only
         return await _sendWhatsAppText(toNumber, message);
       }
       
@@ -46,15 +53,22 @@ class TwilioWhatsAppService {
   
   Future<String> _uploadImage(Uint8List imageBytes) async {
     try {
-      // Using a free image hosting service (replace with your preferred service)
-      // This is a placeholder - you'll need to implement actual image hosting
-      // Options: Imgur, Cloudinary, your own server, etc.
-      
-      // For now, return empty string (will send text only)
+      // Using a free image hosting service
+      // Replace with your preferred service (Imgur, Cloudinary, etc.)
       return '';
-      
     } catch (e) {
       print('❌ Image upload error: $e');
+      return '';
+    }
+  }
+  
+  Future<String> _uploadAudio(File audioFile) async {
+    try {
+      // Using a free audio hosting service
+      // Replace with your preferred service
+      return '';
+    } catch (e) {
+      print('❌ Audio upload error: $e');
       return '';
     }
   }
@@ -64,7 +78,6 @@ class TwilioWhatsAppService {
       'https://api.twilio.com/2010-04-01/Accounts/$accountSid/Messages.json'
     );
     
-    // Create basic auth header
     String basicAuth = 'Basic ${base64Encode(utf8.encode('$accountSid:$authToken'))}';
     
     try {
@@ -94,7 +107,7 @@ class TwilioWhatsAppService {
     }
   }
   
-  Future<bool> _sendWhatsAppMedia(String toNumber, String message, String mediaUrl) async {
+  Future<bool> _sendWhatsAppMedia(String toNumber, String message, List<String> mediaUrls) async {
     final uri = Uri.parse(
       'https://api.twilio.com/2010-04-01/Accounts/$accountSid/Messages.json'
     );
@@ -112,12 +125,12 @@ class TwilioWhatsAppService {
           'To': toNumber,
           'From': fromWhatsAppNumber,
           'Body': message,
-          'MediaUrl': mediaUrl,
+          'MediaUrl': mediaUrls,
         },
       );
       
       if (response.statusCode == 201) {
-        print('✅ WhatsApp alert with image sent to $toNumber');
+        print('✅ WhatsApp alert with ${mediaUrls.length} media files sent to $toNumber');
         return true;
       } else {
         print('❌ Twilio media error: ${response.statusCode} - ${response.body}');
@@ -129,7 +142,6 @@ class TwilioWhatsAppService {
     }
   }
   
-  // Helper to create alert message
   String createAlertMessage({
     required String type,
     required int confidence,

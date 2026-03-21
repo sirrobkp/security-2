@@ -11,7 +11,9 @@ import '../widgets/camera_grid_item.dart';
 import '../widgets/camera_view.dart';
 import '../widgets/stat_card.dart';
 import '../widgets/whatsapp_modal.dart';
+import '../widgets/fullscreen_camera.dart';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
+import 'package:flutter_vlc_player/flutter_vlc_player.dart';
 
 class MonitorTab extends StatefulWidget {
   const MonitorTab({super.key});
@@ -58,82 +60,6 @@ class _MonitorTabState extends State<MonitorTab> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Header with Mode and Camera Count
-              // Container(
-              //   padding: const EdgeInsets.all(16),
-              //   decoration: BoxDecoration(
-              //     gradient: LinearGradient(
-              //       colors: appState.isHomeMode
-              //           ? [const Color(0xFF3b82f6), const Color(0xFF2563eb)]
-              //           : [const Color(0xFFf97316), const Color(0xFFea580c)],
-              //     ),
-              //     borderRadius: BorderRadius.circular(20),
-              //   ),
-              //   child: Row(
-              //     children: [
-              //       Icon(
-              //         appState.isHomeMode ? Icons.home : Icons.directions_walk,
-              //         color: Colors.white,
-              //         size: 28,
-              //       ),
-              //       const SizedBox(width: 12),
-              //       Expanded(
-              //         child: Column(
-              //           crossAxisAlignment: CrossAxisAlignment.start,
-              //           children: [
-              //             Text(
-              //               appState.isHomeMode ? 'HOME MODE' : 'STREET MODE',
-              //               style: const TextStyle(
-              //                 color: Colors.white,
-              //                 fontSize: 16,
-              //                 fontWeight: FontWeight.bold,
-              //               ),
-              //             ),
-              //             const SizedBox(height: 4),
-              //             Text(
-              //               appState.isHomeMode
-              //                   ? 'Motion-activated detection'
-              //                   : 'Full sensor monitoring',
-              //               style: TextStyle(
-              //                 color: Colors.white.withOpacity(0.9),
-              //                 fontSize: 12,
-              //               ),
-              //             ),
-              //           ],
-              //         ),
-              //       ),
-              //       // Camera count badge with subscription info
-              //       Container(
-              //         padding: const EdgeInsets.symmetric(
-              //           horizontal: 12,
-              //           vertical: 8,
-              //         ),
-              //         decoration: BoxDecoration(
-              //           color: Colors.white.withOpacity(0.2),
-              //           borderRadius: BorderRadius.circular(20),
-              //         ),
-              //         child: Row(
-              //           children: [
-              //             const Icon(
-              //               Icons.videocam,
-              //               color: Colors.white,
-              //               size: 16,
-              //             ),
-              //             const SizedBox(width: 6),
-              //             Text(
-              //               '$maxCameras',
-              //               style: const TextStyle(
-              //                 color: Colors.white,
-              //                 fontSize: 14,
-              //                 fontWeight: FontWeight.bold,
-              //               ),
-              //             ),
-              //           ],
-              //         ),
-              //       ),
-              //     ],
-              //   ),
-              // ),
               const SizedBox(height: 20),
 
               // Active Threat Alert
@@ -236,8 +162,8 @@ class _MonitorTabState extends State<MonitorTab> {
                     : (maxCameras == 1
                         ? _buildSingleCamera(appState)
                         : (_isGridView 
-                            ? _buildCameraGrid(maxCameras, crossAxisCount, childAspectRatio, appState)
-                            : _buildCameraList(maxCameras, appState))),
+                            ? _buildCameraGrid(maxCameras, crossAxisCount, childAspectRatio, appState, detectionProvider)
+                            : _buildCameraList(maxCameras, appState, detectionProvider))),
                 
                 const SizedBox(height: 20),
 
@@ -393,13 +319,11 @@ class _MonitorTabState extends State<MonitorTab> {
     );
   }
 
-  // FIXED: Phone camera now uses CameraGridItem to match RTSP style exactly
   Widget _buildPhoneCameraView(
     DetectionProvider detectionProvider,
     AppState appState,
     SubscriptionProvider subscriptionProvider,
   ) {
-    // If this is the only camera (Basic tier), show it like a single RTSP camera
     if (subscriptionProvider.maxAllowedCameras == 1) {
       return CameraGridItem(
         cameraId: 'phone_camera',
@@ -410,15 +334,13 @@ class _MonitorTabState extends State<MonitorTab> {
         isSelected: false,
         onTap: null,
         onFullscreen: () {
-          _showFullscreenCamera(context, -1, 'Phone Camera');
+          _showFullscreenCamera(context, -1, 'Phone Camera', detectionProvider.cameraController, null);
         },
       );
     }
     
-    // For multi-camera tiers, show phone camera in grid with offline indicators for others
     return Column(
       children: [
-        // Phone camera in grid
         CameraGridItem(
           cameraId: 'phone_camera',
           cameraName: 'Phone Camera',
@@ -428,12 +350,10 @@ class _MonitorTabState extends State<MonitorTab> {
           isSelected: false,
           onTap: null,
           onFullscreen: () {
-            _showFullscreenCamera(context, -1, 'Phone Camera');
+            _showFullscreenCamera(context, -1, 'Phone Camera', detectionProvider.cameraController, null);
           },
         ),
         const SizedBox(height: 12),
-        
-        // Info about offline cameras
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
@@ -483,12 +403,12 @@ class _MonitorTabState extends State<MonitorTab> {
         });
       } : null,
       onFullscreen: isActive ? () {
-        _showFullscreenCamera(context, 0, cameraData['name']);
+        _showFullscreenCamera(context, 0, cameraData['name'], null, null);
       } : null,
     );
   }
 
-  Widget _buildCameraGrid(int maxCameras, int crossAxisCount, double aspectRatio, AppState appState) {
+  Widget _buildCameraGrid(int maxCameras, int crossAxisCount, double aspectRatio, AppState appState, DetectionProvider detectionProvider) {
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
@@ -515,14 +435,14 @@ class _MonitorTabState extends State<MonitorTab> {
             });
           } : null,
           onFullscreen: isActive ? () {
-            _showFullscreenCamera(context, index, cameraData['name']);
+            _showFullscreenCamera(context, index, cameraData['name'], null, null);
           } : null,
         );
       },
     );
   }
 
-  Widget _buildCameraList(int maxCameras, AppState appState) {
+  Widget _buildCameraList(int maxCameras, AppState appState, DetectionProvider detectionProvider) {
     return ListView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
@@ -563,7 +483,6 @@ class _MonitorTabState extends State<MonitorTab> {
       ),
       child: Row(
         children: [
-          // Camera thumbnail
           Container(
             width: 120,
             decoration: BoxDecoration(
@@ -608,7 +527,6 @@ class _MonitorTabState extends State<MonitorTab> {
             ),
           ),
           const SizedBox(width: 12),
-          // Camera info
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -635,7 +553,6 @@ class _MonitorTabState extends State<MonitorTab> {
               ],
             ),
           ),
-          // Actions
           Padding(
             padding: const EdgeInsets.all(8.0),
             child: Row(
@@ -643,7 +560,7 @@ class _MonitorTabState extends State<MonitorTab> {
                 if (isActive)
                   IconButton(
                     onPressed: () {
-                      _showFullscreenCamera(context, index, name);
+                      _showFullscreenCamera(context, index, name, null, null);
                     },
                     icon: const Icon(
                       Icons.fullscreen,
@@ -674,69 +591,23 @@ class _MonitorTabState extends State<MonitorTab> {
     );
   }
 
-  void _showFullscreenCamera(BuildContext context, int index, String name) {
+  void _showFullscreenCamera(
+    BuildContext context, 
+    int index, 
+    String name, 
+    CameraController? phoneController,
+    VlcPlayerController? rtspController,
+  ) {
+    final detectionProvider = Provider.of<DetectionProvider>(context, listen: false);
+    
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => Scaffold(
-          backgroundColor: Colors.black,
-          body: SafeArea(
-            child: Stack(
-              children: [
-                Center(
-                  child: Container(
-                    color: Colors.black,
-                    child: const Center(
-                      child: Text(
-                        'Fullscreen Camera View',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  top: 16,
-                  left: 16,
-                  child: IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withOpacity(0.5),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.close,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  top: 16,
-                  right: 16,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.5),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      name,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+        builder: (context) => FullscreenCamera(
+          cameraName: name,
+          phoneController: phoneController ?? detectionProvider.cameraController,
+          rtspController: rtspController,
+          isPhoneCamera: phoneController != null || detectionProvider.cameraController != null,
         ),
       ),
     );

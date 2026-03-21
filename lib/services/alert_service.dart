@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
@@ -33,6 +34,7 @@ class AlertService {
     required int confidence,
     required List<PhoneNumber> phoneNumbers,
     Uint8List? snapshot,
+    File? audioFile,
     bool playSound = true,
   }) async {
     final alert = Alert(
@@ -52,7 +54,7 @@ class AlertService {
     
     // Send WhatsApp alerts
     if (_twilioService != null && phoneNumbers.isNotEmpty) {
-      await _sendWhatsAppAlerts(alert, phoneNumbers, snapshot);
+      await _sendWhatsAppAlerts(alert, phoneNumbers, snapshot, audioFile);
     }
   }
   
@@ -87,6 +89,7 @@ class AlertService {
     Alert alert,
     List<PhoneNumber> phoneNumbers,
     Uint8List? snapshot,
+    File? audioFile,
   ) async {
     if (_twilioService == null) return;
     
@@ -103,6 +106,7 @@ class AlertService {
         toNumber: 'whatsapp:${phone.number}',
         message: message,
         snapshotImage: snapshot,
+        audioFile: audioFile,
       );
       
       // Small delay between sends

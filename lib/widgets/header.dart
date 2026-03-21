@@ -36,17 +36,17 @@ class Header extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(7),
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF3b82f6), Color(0xFF2563eb)],
+                  gradient: LinearGradient(
+                    colors: [Color(0xFF3b82f6), Color(0xFF0a0e1a).withOpacity(0.8)],
                   ),
                   borderRadius: BorderRadius.circular(16),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF3b82f6).withOpacity(0.25),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
+                  // boxShadow: [
+                  //   BoxShadow(
+                  //     color: const Color(0xFF3b82f6).withOpacity(0.25),
+                  //     blurRadius: 10,
+                  //     offset: const Offset(0, 4),
+                  //   ),
+                  // ],
                 ),
                 child: SvgPicture.asset(
                   'assets/icons/logo.svg',
