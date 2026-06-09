@@ -15,12 +15,13 @@ dependencies:
   google_fonts: ^6.1.0
   flutter_svg: ^2.0.9
   fluentui_system_icons: ^1.1.273
+
   
   # State Management
   provider: ^6.1.1
   
   # Camera & Video
-  camera: ^0.10.5+9
+  camera: ^0.11.0
   image_picker: ^1.0.7
   
   # YOLO Object Detection
@@ -32,6 +33,9 @@ dependencies:
   intl: ^0.18.1
   sensors_plus: ^4.0.0
   proximity_sensor: ^1.1.0
+  geolocator: ^10.1.0
+  geocoding: ^4.0.0
+  
 
   # Networking
   http: ^1.2.0
@@ -52,7 +56,7 @@ dependencies:
   permission_handler: ^11.2.0
   
   # RTSP Stream
-  flutter_vlc_player: ^7.4.0
+  video_thumbnail: ^0.5.3
 
   video_player: ^2.8.1
   file_picker: ^8.1.7
@@ -74,6 +78,7 @@ dependencies:
   
   # State Management
   flutter_secure_storage: ^9.0.0
+  lucide_icons_flutter: ^3.1.13
 
 dev_dependencies:
   flutter_test:
@@ -84,6 +89,7 @@ flutter:
   uses-material-design: true
   
   assets:
-    - assets/models/
+    - assets/models/person_detection.tflite
     - assets/images/
     - assets/icons/logo.svg
+    - assets/sounds/alarm.wav

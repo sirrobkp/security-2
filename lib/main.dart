@@ -1,5 +1,5 @@
 // ignore_for_file: unused_import
-
+import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,52 +17,66 @@ import 'providers/detection_provider.dart';
 import 'providers/auth_provider.dart';
 import 'providers/subscription_provider.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
-// import 'package:firebase_app_check/firebase_app_check.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   
   try {
     // Initialize Firebase
-    await Firebase.initializeApp(
-    options: const FirebaseOptions(
-      apiKey: "AIzaSyDB1ea1vGht1gnddHy5M4S9qRc-tBKliaU",
-      appId: "1:423372568952:android:c1ed16b2826160077c308d",
-      messagingSenderId: "423372568952",
-      projectId: "polis-ce2cb",
-      storageBucket: "polis-ce2cb.firebasestorage.app",
-      ),
-    );
+    FirebaseOptions options;
+  
+    if (Platform.isAndroid) {
+      options = const FirebaseOptions(
+        apiKey: "AIzaSyDB1ea1vGht1gnddHy5M4S9qRc-tBKliaU",
+        appId: "1:423372568952:android:c1ed16b2826160077c308d",
+        messagingSenderId: "423372568952",
+        projectId: "polis-ce2cb",
+        storageBucket: "polis-ce2cb.firebasestorage.app",
+      );
+    } else if (Platform.isIOS) {
+      options = const FirebaseOptions(
+        apiKey: "AIzaSyAVxvGeQT_tlKSl-9POnJcahbhtfYD5aPc",
+        appId: "1:423372568952:ios:c6245e703e6f17a57c308d",
+        messagingSenderId: "423372568952",
+        projectId: "polis-ce2cb",
+        storageBucket: "polis-ce2cb.firebasestorage.app",
+        iosBundleId: "com.example.securevision",
+      );
+    } else if (Platform.isMacOS) {
+      options = const FirebaseOptions(
+        apiKey: "AIzaSyAVxvGeQT_tlKSl-9POnJcahbhtfYD5aPc",
+        appId: "1:423372568952:ios:c6245e703e6f17a57c308d",
+        messagingSenderId: "423372568952",
+        projectId: "polis-ce2cb",
+        storageBucket: "polis-ce2cb.firebasestorage.app",
+      );
+    } else {
+      throw Exception("Unsupported platform");
+    }
     
-    // ignore: unused_local_variable, no_leading_underscores_for_local_identifiers
-    final FirebaseFirestore _firestore = FirebaseFirestore.instanceFor(app: Firebase.app(),
-      databaseId: 'nixx', // Your new database ID
-    );
+    await Firebase.initializeApp(options: options);
+    
     print('✅ Firebase initialized');
   } catch (e) {
     print('❌ Firebase initialization error: $e');
   }
-  
-  // --- CRITICAL FIREBASE FIX FOR ANDROID ---
+
   if (defaultTargetPlatform == TargetPlatform.android) {
     print("⚙️ Applying Android-specific Firestore settings...");
     FirebaseFirestore.instance.settings = const Settings(
       persistenceEnabled: true,
       cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
-      // THIS IS THE KEY: Force Firestore to use long-polling instead of gRPC
       host: 'firestore.googleapis.com',
       sslEnabled: true,
     );
     print("✅ Android Firestore settings applied.");
   }
-  // --- END OF FIX ---
-  // Set preferred orientations
+
   SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
     DeviceOrientation.portraitDown,
   ]);
   
-  // Set system UI overlay style
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
@@ -87,38 +101,41 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => AuthProvider()),
         ChangeNotifierProvider(create: (_) => SubscriptionProvider()),
       ],
-      child: MaterialApp(
-        title: 'SecureVision',
-        debugShowCheckedModeBanner: false,
-        theme: ThemeData(
-          useMaterial3: true,
-          brightness: Brightness.dark,
-          scaffoldBackgroundColor: const Color(0xFF0a0e1a),
-          primaryColor: const Color(0xFF3b82f6),
-          colorScheme: const ColorScheme.dark(
-            primary: Color(0xFF3b82f6),
-            secondary: Color(0xFF2563eb),
-            surface: Color(0xFF111827),
-          ),
-        ),
-        initialRoute: '/',
-        routes: {
-          '/': (context) => const AuthWrapper(),
-          '/login': (context) => const LoginScreen(),
-          '/signup': (context) => const SignUpScreen(),
-          '/forgot-password': (context) => const ForgotPasswordScreen(),
-          '/profile': (context) => const ProfileScreen(),
-          // '/subscription': (context) => const SubscriptionScreen(),
+      child: Consumer<DetectionProvider>(
+        builder: (context, detectionProvider, child) {
+          // Initialize SOS listener IMMEDIATELY when app loads
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            detectionProvider.initVolumeListener();
+          });
+          return MaterialApp(
+            title: 'SecureVision',
+            debugShowCheckedModeBanner: false,
+            theme: ThemeData(
+              useMaterial3: true,
+              brightness: Brightness.dark,
+              scaffoldBackgroundColor: const Color(0xFF0a0e1a),
+              primaryColor: const Color(0xFF3b82f6),
+              colorScheme: const ColorScheme.dark(
+                primary: Color(0xFF3b82f6),
+                secondary: Color(0xFF2563eb),
+                surface: Color(0xFF111827),
+              ),
+            ),
+            initialRoute: '/',
+            routes: {
+              '/': (context) => const AuthWrapper(),
+              '/login': (context) => const LoginScreen(),
+              '/signup': (context) => const SignUpScreen(),
+              '/forgot-password': (context) => const ForgotPasswordScreen(),
+              '/profile': (context) => const ProfileScreen(),
+            },
+          );
         },
       ),
     );
   }
 }
 
-
-
-// AuthWrapper with proper state management
-// FIXED AuthWrapper without _onAuthChange
 class AuthWrapper extends StatefulWidget {
   const AuthWrapper({super.key});
 
@@ -171,13 +188,11 @@ class _AuthWrapperState extends State<AuthWrapper> {
     }
     
     if (authProvider.isAuthenticated) {
-      // User is authenticated, show subscription guard
       return const SubscriptionGuard(
         requiresSubscription: true,
         child: HomeScreen(),
       );
     } else {
-      // User is not authenticated, show login
       return const LoginScreen();
     }
   }

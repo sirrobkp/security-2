@@ -9,8 +9,9 @@ import '../models/phone_number.dart';
 import '../models/security_settings.dart';
 
 class AppState extends ChangeNotifier {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instanceFor(app: Firebase.app(),
-      databaseId: 'nixx', // Your new database ID
+  final FirebaseFirestore _firestore = FirebaseFirestore.instanceFor(
+    app: Firebase.app(),
+    databaseId: 'nixx',
   );
   
   String _activeTab = 'monitor';
@@ -32,6 +33,7 @@ class AppState extends ChangeNotifier {
   bool _isStreetMode = false;
   bool _isAudioAnalyzing = false;
   String _lastDetectedSound = '';
+  bool _sosEnabled = true; // ADDED: SOS enabled flag
   
   // RTSP Configs
   List<Map<String, String>> _rtspConfigs = [];
@@ -52,6 +54,7 @@ class AppState extends ChangeNotifier {
   bool get isAudioAnalyzing => _isAudioAnalyzing;
   String get lastDetectedSound => _lastDetectedSound;
   List<Map<String, String>> get rtspConfigs => _rtspConfigs;
+  bool get sosEnabled => _sosEnabled; // ADDED: SOS enabled getter
 
   AppState() {
     _loadSettings();
@@ -86,9 +89,10 @@ class AppState extends ChangeNotifier {
           _uploadedVideoPath = data['uploadedVideoPath']?.toString();
           _isHomeMode = data['isHomeMode'] ?? true;
           _isStreetMode = !_isHomeMode;
+          _sosEnabled = data['sosEnabled'] ?? true; // ADDED: Load SOS setting
           
           notifyListeners();
-          print('✅ Data loaded from Firestore: ${_rtspConfigs.length} RTSP configs');
+          print('✅ Data loaded from Firestore: ${_rtspConfigs.length} RTSP configs, SOS: $_sosEnabled');
         }
       }
     } catch (e) {
@@ -113,10 +117,11 @@ class AppState extends ChangeNotifier {
         'videoSource': _videoSource,
         'uploadedVideoPath': _uploadedVideoPath,
         'isHomeMode': _isHomeMode,
+        'sosEnabled': _sosEnabled, // ADDED: Save SOS setting
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
       
-      print('✅ Data saved to Firestore');
+      print('✅ Data saved to Firestore, SOS: $_sosEnabled');
     } catch (e) {
       print('❌ Error saving to Firestore: $e');
     }
@@ -129,6 +134,7 @@ class AppState extends ChangeNotifier {
     _uploadedVideoPath = prefs.getString('uploaded_video_path');
     _isHomeMode = prefs.getBool('is_home_mode') ?? true;
     _isStreetMode = !_isHomeMode;
+    _sosEnabled = prefs.getBool('sos_enabled') ?? true; // ADDED: Load SOS from prefs
     notifyListeners();
   }
 
@@ -270,12 +276,25 @@ class AppState extends ChangeNotifier {
     _securitySettings.pocketDetectionEnabled = enabled;
     _saveSecuritySettings();
     notifyListeners();
+    print('📱 Pocket detection set to: $enabled');
   }
 
   void setSoundAlarm(bool enabled) {
     _securitySettings.soundAlarmEnabled = enabled;
     _saveSecuritySettings();
     notifyListeners();
+  }
+
+  // ADDED: SOS setter method
+  void setSosEnabled(bool enabled) {
+    _sosEnabled = enabled;
+    _securitySettings.sosEnabled = enabled;
+    _saveToFirestore();
+    _saveSecuritySettings();
+    final prefs = SharedPreferences.getInstance();
+    prefs.then((pref) => pref.setBool('sos_enabled', enabled));
+    notifyListeners();
+    print('🆘 SOS enabled set to: $enabled');
   }
 
   void setTwilioSettings({

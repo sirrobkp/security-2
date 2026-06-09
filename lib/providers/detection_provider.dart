@@ -3,79 +3,262 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:permission_handler/permission_handler.dart';
+import '../services/location_service.dart';
 import '../services/home_mode_service.dart';
 import '../services/street_mode_service.dart';
 import '../services/alert_service.dart';
+import '../services/audio_recorder_service.dart';
 import '../models/alert.dart';
 import '../providers/app_state.dart';
+import 'package:image/image.dart' as img;
 
 class DetectionProvider extends ChangeNotifier {
   CameraController? _cameraController;
-  bool _isInitialized = false;
+  bool _isCameraInitialized = false;
+  bool _isCameraStarted = false;
   bool _isDetecting = false;
   bool _isMotionDetected = false;
   double _motionIntensity = 0.0;
+  
+  // SOS related variables
+  Timer? _sosTimer;
+  bool _sosEnabled = true;
+  bool _isSosTriggered = false;
+  bool _volumeListenerInitialized = false;
+  bool _sosServicesInitialized = false;
+  
+  // Frame processing - UI thread only does minimal work
+  DateTime _lastFrameTime = DateTime.now();
   
   // Services
   final HomeModeService _homeModeService = HomeModeService();
   final StreetModeService _streetModeService = StreetModeService();
   final AlertService _alertService = AlertService();
   
-  // Streams
-  StreamSubscription? _cameraImageSubscription;
-  
   // AppState reference
   AppState? _appState;
 
   // Getters
   CameraController? get cameraController => _cameraController;
-  bool get isInitialized => _isInitialized;
+  bool get isCameraInitialized => _isCameraInitialized;
+  bool get isCameraStarted => _isCameraStarted;
   bool get isDetecting => _isDetecting;
   bool get isMotionDetected => _isMotionDetected;
   double get motionIntensity => _motionIntensity;
+  bool get isSosTriggered => _isSosTriggered;
+  bool get sosEnabled => _sosEnabled;
 
-  Future<void> initialize() async {
+  Future<void> _initSOSServices() async {
+    if (_sosServicesInitialized) return;
+    
+    print('🆘 Initializing SOS services...');
     try {
-      // Initialize services
-      await _homeModeService.initialize();
-      await _streetModeService.initialize();
-      
-      // Set up callbacks
-      _setupCallbacks();
-      
-      // Initialize camera - do this after a short delay
-      Future.microtask(() async {
-        try {
-          final cameras = await availableCameras();
-          if (cameras.isEmpty) {
-            throw Exception('No cameras available');
-          }
+      await LocationService.requestLocationPermission();
+      await AudioRecorderService.initialize();
+      _sosServicesInitialized = true;
+      print('✅ SOS services initialized');
+    } catch (e) {
+      print('❌ Failed to initialize SOS services: $e');
+    }
+  }
 
-          _cameraController = CameraController(
-            cameras.first,
-            ResolutionPreset.high,
-            enableAudio: false,
-          );
+  void initVolumeListener() {
+    if (_volumeListenerInitialized) return;
+    
+    print('🎯 INITIALIZING VOLUME LISTENER');
+    _volumeListenerInitialized = true;
+    _streetModeService.initVolumeListener();
+    _initSOSServices();
+  }
 
-          await _cameraController!.initialize();
-          _isInitialized = true;
+  void startSosListener() {
+    initVolumeListener();
+  }
+
+  void stopSosListener() {
+    print('🛑 Stopping SOS listener');
+  }
+
+  Future<void> initCamera() async {
+    try {
+      var cameraStatus = await Permission.camera.status;
+      if (!cameraStatus.isGranted) {
+        cameraStatus = await Permission.camera.request();
+        if (!cameraStatus.isGranted) {
+          _isCameraInitialized = false;
           notifyListeners();
-        } catch (e) {
-          debugPrint('Error initializing camera: $e');
-          _isInitialized = false;
-          notifyListeners();
+          return;
         }
-      });
+      }
+      
+      final cameras = await availableCameras();
+      if (cameras.isEmpty) throw Exception('No cameras available');
+
+      CameraDescription? backCamera;
+      for (var cam in cameras) {
+        if (cam.lensDirection == CameraLensDirection.back) {
+          backCamera = cam;
+          break;
+        }
+      }
+      
+      final selectedCamera = backCamera ?? cameras.first;
+      _cameraController = CameraController(
+        selectedCamera,
+        ResolutionPreset.medium,
+        enableAudio: false,
+      );
+
+      await _cameraController!.initialize();
+      
+      _isCameraInitialized = true;
+      _isCameraStarted = false;
+      notifyListeners();
       
     } catch (e) {
-      debugPrint('Error initializing detection: $e');
-      _isInitialized = false;
+      print('❌ Camera initialization error: $e');
+      _isCameraInitialized = false;
       notifyListeners();
     }
   }
 
+  Future<void> initializeModels() async {
+    try {
+      await _homeModeService.initialize();
+      print('✅ Home Mode Service with isolate worker initialized');
+    } catch (e) {
+      print('❌ Failed to initialize models: $e');
+    }
+  }
+
+  Future<void> startCamera() async {
+    if (!_isCameraInitialized || _cameraController == null) {
+      print('⚠️ Cannot start camera - not initialized');
+      return;
+    }
+    
+    if (_isCameraStarted) return;
+    
+    try {
+      await _cameraController!.startImageStream((image) {
+        if (_isDetecting) {
+          _processFrameForDetection(image);
+        }
+      });
+      _isCameraStarted = true;
+      notifyListeners();
+    } catch (e) {
+      print('❌ Failed to start camera stream: $e');
+    }
+  }
+
+  Future<void> stopCamera() async {
+    if (!_isCameraStarted) return;
+    
+    try {
+      await _cameraController?.stopImageStream();
+      _isCameraStarted = false;
+      _isDetecting = false;
+      notifyListeners();
+    } catch (e) {
+      print('❌ Failed to stop camera stream: $e');
+    }
+  }
+
+  void startDetection() {
+    if (!_isCameraStarted) {
+      print('⚠️ Cannot start detection - camera not started');
+      return;
+    }
+    if (_isDetecting) return;
+    _isDetecting = true;
+    print('🎯 Detection started');
+    notifyListeners();
+  }
+
+  void stopDetection() {
+    _isDetecting = false;
+    notifyListeners();
+  }
+
+  void setSosEnabled(bool enabled) {
+    _sosEnabled = enabled;
+    _appState?.setSosEnabled(enabled);
+    notifyListeners();
+  }
+
+  Future<void> triggerSos() async {
+    if (!_sosEnabled) {
+      print('⚠️ SOS is disabled');
+      return;
+    }
+    
+    if (_isSosTriggered) return;
+
+    _isSosTriggered = true;
+    print('🆘🆘🆘 SOS TRIGGERED! 🆘🆘🆘');
+    
+    Position? location;
+    String address = '';
+    
+    print('📍 Getting location for SOS...');
+    location = await LocationService.getCurrentLocation();
+    if (location != null) {
+      address = await LocationService.getAddressFromLatLng(location);
+      print('📍 SOS Location: ${location.latitude}, ${location.longitude}');
+    }
+    
+    _triggerSOSAlert(location: location, address: address);
+    await _startPostSOSRecording();
+    
+    _sosTimer = Timer(const Duration(seconds: 30), () {
+      _isSosTriggered = false;
+    });
+    
+    notifyListeners();
+  }
+
+  Future<void> _startPostSOSRecording() async {
+    await Future.delayed(const Duration(seconds: 2));
+    final recordingPath = await AudioRecorderService.startRecording();
+    if (recordingPath != null) {
+      await Future.delayed(const Duration(seconds: 30));
+      await _stopAndSendAudioRecording();
+    }
+  }
+  
+  Future<void> _stopAndSendAudioRecording() async {
+    try {
+      final audioPath = await AudioRecorderService.stopRecording();
+      if (audioPath != null && _appState != null) {
+        final audioFile = File(audioPath);
+        await _alertService.triggerAlert(
+          type: 'sos_audio',
+          confidence: 100,
+          phoneNumbers: _appState!.phoneNumbers,
+          snapshot: null,
+          audioFile: audioFile,
+          playSound: false,
+        );
+      }
+    } catch (e) {
+      print('❌ Error stopping audio recording: $e');
+    }
+  }
+
+  Future<void> initializeServices() async {
+    try {
+      await _homeModeService.initialize();
+      await _streetModeService.initialize();
+      _setupCallbacks();
+    } catch (e) {
+      debugPrint('Error initializing services: $e');
+    }
+  }
+
   void _setupCallbacks() {
-    // Home mode callbacks
     _homeModeService.onMotionDetected = (hasMotion) {
       _isMotionDetected = hasMotion;
       _motionIntensity = hasMotion ? 0.8 : 0.0;
@@ -85,8 +268,23 @@ class DetectionProvider extends ChangeNotifier {
     _homeModeService.onObjectsDetected = (detections) {
       _handleThreatDetections(detections);
     };
+
+    _streetModeService.onTheftDetected = () {
+      print('🔴🔴🔴 THEFT DETECTED - PLAYING ALARM! 🔴🔴🔴');
+      final theftAlert = Alert(
+        id: DateTime.now().millisecondsSinceEpoch.toString(),
+        type: 'theft',
+        confidence: 100,
+        timestamp: DateTime.now(),
+      );
+      _appState?.setCurrentThreat(theftAlert);
+      _alertService.forcePlayAlarm();
+    };
+
+    _streetModeService.onSOSTriggered = () {
+      triggerSos();
+    };
     
-    // Street mode callbacks - with audio file
     _streetModeService.onSoundDetected = (soundType, File? audioFile) {
       _appState?.setLastDetectedSound(soundType);
       _triggerSoundAlert(soundType, audioFile);
@@ -97,11 +295,18 @@ class DetectionProvider extends ChangeNotifier {
     };
     
     _streetModeService.onPocketStateChanged = (inPocket) {
-      print('📱 Pocket state: $inPocket');
-      // Can be used to adjust sensitivity
+      if (!inPocket && _appState?.currentThreat != null) {
+        _alertService.playAlarm();
+      }
     };
     
-    // Alert service callback
+    _streetModeService.onAlarmMutedChanged = (muted) {
+      if (muted) {
+        _alertService.stopAlarm();
+      }
+      notifyListeners();
+    };
+    
     _alertService.onAlertCreated = (alert) {
       _appState?.setCurrentThreat(alert);
     };
@@ -109,45 +314,34 @@ class DetectionProvider extends ChangeNotifier {
 
   void setAppState(AppState appState) {
     _appState = appState;
+    _sosEnabled = appState.sosEnabled;
+    _streetModeService.setPocketDetectionEnabled(appState.securitySettings.pocketDetectionEnabled);
   }
 
-  Future<void> startDetection() async {
-    if (!_isInitialized || _isDetecting) return;
+  // OPTIMIZED: Frame processing - minimal work on UI thread
+  void _processFrameForDetection(CameraImage cameraImage) {
+    if (!_isDetecting) return;
+    if (!(_appState?.isHomeMode ?? true)) return;
+    
+    // Throttle to 30fps max
+    final now = DateTime.now();
+    if (now.difference(_lastFrameTime).inMilliseconds < 33) return;
+    _lastFrameTime = now;
+    
+    // Motion detection runs in isolate - doesn't block UI
+    _homeModeService.detectMotion(cameraImage);
+    
+    // YOLO runs in isolate when motion detected
+    // Results come back via callbacks
+  }
 
-    _isDetecting = true;
-    notifyListeners();
-
-    try {
-      if (_appState?.isHomeMode ?? true) {
-        // Home mode: Start with motion detection
-        await _cameraController!.startImageStream((CameraImage image) async {
-          if (_isDetecting) {
-            // First check for motion
-            bool hasMotion = _homeModeService.detectMotion(image);
-            
-            // If motion detected, run YOLO
-            if (hasMotion) {
-              final threats = await _homeModeService.runYoloDetection(image);
-              if (threats.isNotEmpty) {
-                _handleThreatDetections(threats);
-              }
-            }
-          }
-        });
-      } else {
-        // Street mode: Start all sensors
-        _streetModeService.startMonitoring();
-        
-        // Also run camera for visual verification
-        await _cameraController!.startImageStream((CameraImage image) {
-          // Just capture frames for snapshots if needed
-        });
-      }
-    } catch (e) {
-      debugPrint('Error starting detection: $e');
-      _isDetecting = false;
-      notifyListeners();
-    }
+  void _triggerSOSAlert({Position? location, String? address}) {
+    _triggerAlert(
+      type: 'sos', 
+      confidence: 100,
+      location: location,
+      address: address,
+    );
   }
 
   void _handleThreatDetections(List<Map<String, dynamic>> detections) {
@@ -155,50 +349,53 @@ class DetectionProvider extends ChangeNotifier {
       final label = detection['label'].toString().toLowerCase();
       final confidence = (detection['confidence'] as double) * 100;
       
-      String alertType;
       if (label.contains('fire') || label.contains('smoke')) {
-        alertType = 'fire';
-      } else if (label.contains('knife') || label.contains('gun') || label.contains('scissors')) {
-        alertType = 'weapon';
+        if (_appState?.detectionSettings['fire'] ?? true) {
+          _triggerAlert(type: 'fire', confidence: confidence.round());
+        }
+      } else if (label.contains('knife') || label.contains('gun') || label.contains('weapon')) {
+        if (_appState?.detectionSettings['weapon'] ?? true) {
+          _triggerAlert(type: 'weapon', confidence: confidence.round());
+        }
       } else if (label.contains('person')) {
-        alertType = 'intrusion';
-      } else {
-        continue;
+        if (_appState?.detectionSettings['intrusion'] ?? true) {
+          _triggerAlert(type: 'intrusion', confidence: confidence.round());
+        }
       }
-      
-      _triggerAlert(
-        type: alertType,
-        confidence: confidence.round(),
-      );
     }
   }
 
   void _triggerSoundAlert(String soundType, [File? audioFile]) {
+    if (!(_appState?.securitySettings.audioAnalysisEnabled ?? false)) return;
+    
     String alertType;
     switch (soundType) {
       case 'gunshot':
-        alertType = 'weapon';
+        if (_appState?.detectionSettings['weapon'] ?? true) {
+          alertType = 'weapon';
+        } else {
+          return;
+        }
         break;
       case 'scream':
       case 'aggressive_voice':
-        alertType = 'intrusion';
+        if (_appState?.detectionSettings['intrusion'] ?? true) {
+          alertType = 'intrusion';
+        } else {
+          return;
+        }
         break;
       default:
         return;
     }
     
-    _triggerAlert(
-      type: alertType,
-      confidence: 85,
-      audioFile: audioFile,
-    );
+    _triggerAlert(type: alertType, confidence: 85, audioFile: audioFile);
   }
 
   void _triggerPanicAlert() {
-    _triggerAlert(
-      type: 'intrusion',
-      confidence: 100,
-    );
+    if (_appState?.detectionSettings['intrusion'] ?? true) {
+      _triggerAlert(type: 'intrusion', confidence: 100);
+    }
   }
 
   void triggerPanicAlert() {
@@ -209,12 +406,13 @@ class DetectionProvider extends ChangeNotifier {
     required String type,
     required int confidence,
     File? audioFile,
+    Position? location,
+    String? address,
   }) async {
     if (_appState == null) return;
     
-    // Capture snapshot
     Uint8List? snapshot;
-    if (_cameraController != null && _cameraController!.value.isInitialized) {
+    if (_cameraController != null && _cameraController!.value.isInitialized && _isCameraStarted) {
       try {
         final image = await _cameraController!.takePicture();
         final bytes = await image.readAsBytes();
@@ -224,23 +422,16 @@ class DetectionProvider extends ChangeNotifier {
       }
     }
     
-    // Trigger alert service
     await _alertService.triggerAlert(
       type: type,
       confidence: confidence,
       phoneNumbers: _appState!.phoneNumbers,
       snapshot: snapshot,
       audioFile: audioFile,
-      playSound: _appState!.securitySettings.soundAlarmEnabled,
+      playSound: _appState!.securitySettings.soundAlarmEnabled && !_streetModeService.isAlarmMuted,
+      location: location,
+      address: address,
     );
-  }
-
-  void stopDetection() {
-    _isDetecting = false;
-    _cameraController?.stopImageStream();
-    _streetModeService.stopMonitoring();
-    _homeModeService.reset();
-    notifyListeners();
   }
 
   void setMotionThreshold(double threshold) {
@@ -251,13 +442,21 @@ class DetectionProvider extends ChangeNotifier {
     _streetModeService.setPanicThreshold(threshold);
   }
 
+  bool get isAlarmMuted => _streetModeService.isAlarmMuted;
+  
+  void toggleAlarmMute() {
+    _streetModeService.toggleMute();
+  }
+
   @override
   void dispose() {
-    stopDetection();
+    _sosTimer?.cancel();
+    stopCamera();
     _cameraController?.dispose();
     _homeModeService.dispose();
     _streetModeService.dispose();
     _alertService.dispose();
+    AudioRecorderService.dispose();
     super.dispose();
   }
 }

@@ -3,9 +3,11 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import '../models/alert.dart';
 import '../models/phone_number.dart';
 import 'twilio_whatsapp_service.dart';
+import 'location_service.dart';
 
 class AlertService {
   final AudioPlayer _audioPlayer = AudioPlayer();
@@ -15,19 +17,8 @@ class AlertService {
   // Callbacks
   Function(Alert)? onAlertCreated;
   
-  TwilioWhatsAppService? _twilioService;
-  
-  void initializeTwilio({
-    required String accountSid,
-    required String authToken,
-    required String fromNumber,
-  }) {
-    _twilioService = TwilioWhatsAppService(
-      accountSid: accountSid,
-      authToken: authToken,
-      fromWhatsAppNumber: fromNumber,
-    );
-  }
+  // Twilio service is created directly with hardcoded credentials
+  final TwilioWhatsAppService _twilioService = TwilioWhatsAppService();
   
   Future<void> triggerAlert({
     required String type,
@@ -36,6 +27,8 @@ class AlertService {
     Uint8List? snapshot,
     File? audioFile,
     bool playSound = true,
+    Position? location,
+    String? address,
   }) async {
     final alert = Alert(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
@@ -52,9 +45,62 @@ class AlertService {
       await _playAlarmSound();
     }
     
-    // Send WhatsApp alerts
-    if (_twilioService != null && phoneNumbers.isNotEmpty) {
-      await _sendWhatsAppAlerts(alert, phoneNumbers, snapshot, audioFile);
+    // Send WhatsApp alerts via Twilio (always on, no initialization needed)
+    if (phoneNumbers.isNotEmpty) {
+      await _sendWhatsAppAlerts(alert, phoneNumbers, snapshot, audioFile, location, address);
+    }
+  }
+  
+  Future<void> _sendWhatsAppAlerts(
+    Alert alert,
+    List<PhoneNumber> phoneNumbers,
+    Uint8List? snapshot,
+    File? audioFile,
+    Position? location,
+    String? address,
+  ) async {
+    print('📱 Sending WhatsApp alerts to ${phoneNumbers.length} recipients...');
+    
+    // Create message based on alert type
+    final message = _twilioService.createAlertMessage(
+      type: alert.type,
+      confidence: alert.confidence,
+      timestamp: alert.timestamp,
+      address: address,
+      latitude: location?.latitude,
+      longitude: location?.longitude,
+    );
+    
+    // Send to all emergency contacts
+    for (final phone in phoneNumbers) {
+      final success = await _twilioService.sendAlert(
+        toNumber: phone.number,
+        message: message,
+        snapshotImage: snapshot,
+        audioFile: audioFile,
+      );
+      
+      if (success) {
+        print('✅ Alert sent to ${phone.name} (${phone.number})');
+      } else {
+        print('❌ Failed to send alert to ${phone.name}');
+      }
+      
+      // Small delay between sends to avoid rate limiting
+      await Future.delayed(const Duration(milliseconds: 500));
+    }
+  }
+  
+  Future<void> forcePlayAlarm() async {
+    if (_isPlayingAlarm) {
+      await _audioPlayer.stop();
+    }
+    await _playAlarmSound();
+  }
+  
+  Future<void> playAlarm() async {
+    if (!_isPlayingAlarm) {
+      await _playAlarmSound();
     }
   }
   
@@ -66,7 +112,7 @@ class AlertService {
       
       // Play alarm sound in a loop
       await _audioPlayer.setReleaseMode(ReleaseMode.loop);
-      await _audioPlayer.play(AssetSource('sounds/alarm.mp3'));
+      await _audioPlayer.play(AssetSource('sounds/alarm.wav'));
       
       // Auto-stop after 30 seconds
       _alarmTimer = Timer(const Duration(seconds: 30), () {
@@ -83,35 +129,6 @@ class AlertService {
     await _audioPlayer.stop();
     _alarmTimer?.cancel();
     _isPlayingAlarm = false;
-  }
-  
-  Future<void> _sendWhatsAppAlerts(
-    Alert alert,
-    List<PhoneNumber> phoneNumbers,
-    Uint8List? snapshot,
-    File? audioFile,
-  ) async {
-    if (_twilioService == null) return;
-    
-    final primaryNumbers = phoneNumbers.where((p) => p.isPrimary).toList();
-    
-    for (final phone in primaryNumbers) {
-      final message = _twilioService!.createAlertMessage(
-        type: alert.type,
-        confidence: alert.confidence,
-        timestamp: alert.timestamp,
-      );
-      
-      await _twilioService!.sendAlert(
-        toNumber: 'whatsapp:${phone.number}',
-        message: message,
-        snapshotImage: snapshot,
-        audioFile: audioFile,
-      );
-      
-      // Small delay between sends
-      await Future.delayed(const Duration(milliseconds: 500));
-    }
   }
   
   void dispose() {

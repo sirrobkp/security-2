@@ -10,12 +10,14 @@ class SecuritySettings {
   String twilioAccountSid;
   String twilioAuthToken;
   String twilioFromNumber;
+  bool sosEnabled;
 
   SecuritySettings({
     this.homeModeEnabled = true,
     this.streetModeEnabled = false,
     this.motionThreshold = 25.0,
     this.panicThreshold = 15.0,
+    this.sosEnabled = true,
     this.audioAnalysisEnabled = true,
     this.pocketDetectionEnabled = true,
     this.soundAlarmEnabled = true,
@@ -28,6 +30,7 @@ class SecuritySettings {
   Map<String, dynamic> toJson() => {
     'homeModeEnabled': homeModeEnabled,
     'streetModeEnabled': streetModeEnabled,
+    'sosEnabled': sosEnabled,
     'motionThreshold': motionThreshold,
     'panicThreshold': panicThreshold,
     'audioAnalysisEnabled': audioAnalysisEnabled,
@@ -43,6 +46,7 @@ class SecuritySettings {
     return SecuritySettings(
       homeModeEnabled: json['homeModeEnabled'] ?? true,
       streetModeEnabled: json['streetModeEnabled'] ?? false,
+      sosEnabled: json['sosEnabled'] ?? true,
       motionThreshold: json['motionThreshold'] ?? 25.0,
       panicThreshold: json['panicThreshold'] ?? 15.0,
       audioAnalysisEnabled: json['audioAnalysisEnabled'] ?? true,

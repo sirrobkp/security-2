@@ -2,19 +2,21 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'package:camera/camera.dart';
 import 'package:image/image.dart' as img;
-import 'package:tflite_flutter/tflite_flutter.dart';
-import '../services/yolo_service.dart';
+import '../workers/detection_worker.dart';
 
 class HomeModeService {
-  // Motion detection
-  img.Image? _previousFrame;
-  double _motionThreshold = 25.0;
+  // Motion detection - now handled in isolate
   bool _isMotionDetected = false;
+  double _motionThreshold = 25.0;
   
-  // YOLO detection
-  final YoloService _yoloService = YoloService();
+  // YOLO detection state
   bool _isYoloInitialized = false;
   bool _isRunningYolo = false;
+  
+  // Frame throttling
+  DateTime _lastMotionLogTime = DateTime.now();
+  int _frameCounter = 0;
+  static const int PROCESS_EVERY_N_FRAMES = 2; // Process every 2nd frame
   
   // Callbacks
   Function(bool hasMotion)? onMotionDetected;
@@ -26,11 +28,13 @@ class HomeModeService {
   
   Future<void> initialize() async {
     try {
-      await _yoloService.loadModel();
+      // Start the detection worker isolate
+      await DetectionWorker.start();
       _isYoloInitialized = true;
-      print('✅ Home Mode Service initialized');
+      print('✅ Home Mode Service initialized with isolate worker');
     } catch (e) {
       print('❌ Failed to initialize Home Mode: $e');
+      _isYoloInitialized = false;
     }
   }
   
@@ -39,28 +43,39 @@ class HomeModeService {
   }
   
   bool detectMotion(CameraImage cameraImage) {
+    // Skip frames to reduce load
+    _frameCounter++;
+    if (_frameCounter % PROCESS_EVERY_N_FRAMES != 0) {
+      return _isMotionDetected;
+    }
+    
     try {
-      // Convert CameraImage to img.Image
-      img.Image currentFrame = _convertYUV420ToImage(cameraImage);
+      // Convert CameraImage to bytes
+      final bytes = _convertYUV420ToBytes(cameraImage);
       
-      if (_previousFrame == null) {
-        _previousFrame = currentFrame;
-        _isMotionDetected = false;
-        onMotionDetected?.call(false);
-        return false;
-      }
+      // Run motion detection in background isolate
+      DetectionWorker.detectMotion(
+        imageBytes: bytes,
+        width: cameraImage.width,
+        height: cameraImage.height,
+        motionThreshold: _motionThreshold,
+      ).then((hasMotion) {
+        final now = DateTime.now();
+        if (now.difference(_lastMotionLogTime).inSeconds > 2) {
+          _lastMotionLogTime = now;
+          if (hasMotion) {
+            print('🎥 Motion detected in isolate');
+          }
+        }
+        
+        if (_isMotionDetected != hasMotion) {
+          _isMotionDetected = hasMotion;
+          onMotionDetected?.call(_isMotionDetected);
+        }
+      }).catchError((e) {
+        print('❌ Motion detection error in isolate: $e');
+      });
       
-      // Calculate motion percentage
-      double motionPercentage = _calculateMotionPercentage(_previousFrame!, currentFrame);
-      
-      _previousFrame = currentFrame;
-      _isMotionDetected = motionPercentage > _motionThreshold;
-      
-      if (_isMotionDetected) {
-        print('🎥 Motion detected: ${motionPercentage.toStringAsFixed(1)}%');
-      }
-      
-      onMotionDetected?.call(_isMotionDetected);
       return _isMotionDetected;
       
     } catch (e) {
@@ -75,17 +90,17 @@ class HomeModeService {
     _isRunningYolo = true;
     
     try {
-      // Convert CameraImage to bytes
       final bytes = _convertYUV420ToBytes(cameraImage);
       
-      // Run YOLO detection
-      final detections = await _yoloService.detect(
-        bytes,
-        cameraImage.width,
-        cameraImage.height,
+      // Run YOLO detection in background isolate
+      final detections = await DetectionWorker.detectFrame(
+        imageBytes: bytes,
+        width: cameraImage.width,
+        height: cameraImage.height,
+        motionThreshold: _motionThreshold,
       );
       
-      // Filter for threats (person, fire, weapon)
+      // Filter for threats
       final threats = detections.where((d) {
         final label = d['label'].toString().toLowerCase();
         final confidence = d['confidence'] as double;
@@ -101,7 +116,7 @@ class HomeModeService {
       }).toList();
       
       if (threats.isNotEmpty) {
-        print('🚨 Threats detected: $threats');
+        print('🚨 YOLO: ${threats.length} threats detected!');
         onObjectsDetected?.call(threats);
       }
       
@@ -115,78 +130,20 @@ class HomeModeService {
     }
   }
   
-  double _calculateMotionPercentage(img.Image frame1, img.Image frame2) {
-    if (frame1.width != frame2.width || frame1.height != frame2.height) {
-      return 0.0;
-    }
-    
-    int changedPixels = 0;
-    int totalSamples = 0;
-    
-    // Sample every 8th pixel for performance
-    for (int y = 0; y < frame1.height; y += 8) {
-      for (int x = 0; x < frame1.width; x += 8) {
-        final p1 = frame1.getPixel(x, y);
-        final p2 = frame2.getPixel(x, y);
-        
-        // Calculate luminance difference
-        int l1 = (p1.r + p1.g + p1.b) ~/ 3;
-        int l2 = (p2.r + p2.g + p2.b) ~/ 3;
-        
-        if ((l1 - l2).abs() > 30) {
-          changedPixels++;
-        }
-        totalSamples++;
-      }
-    }
-    
-    return (changedPixels / totalSamples) * 100;
-  }
-  
-  img.Image _convertYUV420ToImage(CameraImage cameraImage) {
+  Uint8List _convertYUV420ToBytes(CameraImage cameraImage) {
     final width = cameraImage.width;
     final height = cameraImage.height;
-    final image = img.Image(width: width, height: height);
-    
-    final yPlane = cameraImage.planes[0].bytes;
-    final uPlane = cameraImage.planes[1].bytes;
-    final vPlane = cameraImage.planes[2].bytes;
-    final uvRowStride = cameraImage.planes[1].bytesPerRow;
-    final uvPixelStride = cameraImage.planes[1].bytesPerPixel!;
+    final img.Image imgImage = img.Image(width: width, height: height);
+    final int uvRowStride = cameraImage.planes[1].bytesPerRow;
+    final int uvPixelStride = cameraImage.planes[1].bytesPerPixel!;
     
     for (int y = 0; y < height; y++) {
       for (int x = 0; x < width; x++) {
-        final yIndex = y * cameraImage.planes[0].bytesPerRow + x;
-        final uvIndex = uvPixelStride * (x >> 1) + uvRowStride * (y >> 1);
-        
-        final yp = yPlane[yIndex];
-        final up = uPlane[uvIndex];
-        final vp = vPlane[uvIndex];
-        
-        int r = (yp + vp * 1436 / 1024 - 179).round().clamp(0, 255);
-        int g = (yp - up * 46549 / 131072 + 44 - vp * 93604 / 131072 + 91).round().clamp(0, 255);
-        int b = (yp + up * 1814 / 1024 - 227).round().clamp(0, 255);
-        
-        image.setPixelRgba(x, y, r, g, b, 255);
-      }
-    }
-    
-    return image;
-  }
-  
-  Uint8List _convertYUV420ToBytes(CameraImage image) {
-    final img.Image imgImage = img.Image(width: image.width, height: image.height);
-    final int uvRowStride = image.planes[1].bytesPerRow;
-    final int uvPixelStride = image.planes[1].bytesPerPixel!;
-    
-    for (int y = 0; y < image.height; y++) {
-      for (int x = 0; x < image.width; x++) {
         final int uvIndex = uvPixelStride * (x / 2).floor() + uvRowStride * (y / 2).floor();
-        final int index = y * image.width + x;
-        
-        final yp = image.planes[0].bytes[index];
-        final up = image.planes[1].bytes[uvIndex];
-        final vp = image.planes[2].bytes[uvIndex];
+        final int index = y * width + x;
+        final yp = cameraImage.planes[0].bytes[index];
+        final up = cameraImage.planes[1].bytes[uvIndex];
+        final vp = cameraImage.planes[2].bytes[uvIndex];
         
         int r = (yp + vp * 1436 / 1024 - 179).round().clamp(0, 255);
         int g = (yp - up * 46549 / 131072 + 44 - vp * 93604 / 131072 + 91).round().clamp(0, 255);
@@ -200,12 +157,12 @@ class HomeModeService {
   }
   
   void reset() {
-    _previousFrame = null;
     _isMotionDetected = false;
+    _frameCounter = 0;
   }
   
   void dispose() {
     reset();
-    _yoloService.dispose();
+    DetectionWorker.stop();
   }
 }

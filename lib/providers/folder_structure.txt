@@ -1,0 +1,96 @@
+securevision_macos2/
+├── .dart_tool/                     (generated, not tracked)
+├── .idea/                          (IDE settings, optional)
+├── android/                        (Android-specific files – unchanged)
+├── assets/
+│   ├── fonts/
+│   │   └── Poppins-Regular.ttf
+│   │   └── Poppins-Bold.ttf
+│   ├── icons/
+│   │   └── logo.svg
+│   ├── images/                     (any images)
+│   ├── models/
+│   │   └── yolov5s.tflite          (YOLO model)
+│   └── sounds/
+│       └── alarm.mp3
+├── build/                          (generated, not tracked)
+├── ios/                            (iOS files – unchanged)
+├── lib/
+│   ├── main.dart
+│   ├── firebase_options.dart       (optional, not used now)
+│   ├── models/
+│   │   ├── alert.dart
+│   │   ├── camera_config.dart
+│   │   ├── phone_number.dart
+│   │   ├── security_settings.dart
+│   │   ├── subscription_model.dart
+│   │   └── user_model.dart
+│   ├── providers/
+│   │   ├── app_state.dart
+│   │   ├── auth_provider.dart
+│   │   ├── detection_provider.dart
+│   │   └── subscription_provider.dart
+│   ├── screens/
+│   │   ├── home_screen.dart
+│   │   ├── monitor_tab.dart
+│   │   ├── alerts_tab.dart
+│   │   ├── settings_tab.dart
+│   │   ├── auth/
+│   │   │   ├── login_screen.dart
+│   │   │   ├── signup_screen.dart
+│   │   │   └── forgot_password_screen.dart
+│   │   ├── profile/
+│   │   │   ├── profile_screen.dart
+│   │   │   └── edit_profile_screen.dart
+│   │   └── subscription/
+│   │       └── subscription_screen.dart (optional, not used now)
+│   ├── services/
+│   │   ├── alert_service.dart
+│   │   ├── camera_manager_service.dart
+│   │   ├── home_mode_service.dart
+│   │   ├── media_kit_service.dart
+│   │   ├── motion_detector_service.dart
+│   │   ├── multi_model_service.dart
+│   │   ├── rtsp_player_service.dart
+│   │   ├── street_mode_service.dart
+│   │   ├── twilio_whatsapp_service.dart
+│   │   └── yolo_service.dart
+│   └── widgets/
+│       ├── auth/
+│       │   ├── auth_gradient_button.dart
+│       │   └── auth_text_field.dart
+│       ├── bottom_nav.dart
+│       ├── camera_grid_item.dart
+│       ├── camera_view.dart
+│       ├── fullscreen_camera.dart
+│       ├── header.dart
+│       ├── motion_overlay.dart
+│       ├── phone_number_manager.dart
+│       ├── profile/
+│       │   ├── profile_header.dart
+│       │   └── profile_menu_item.dart
+│       ├── stat_card.dart
+│       ├── subscription_guard.dart
+│       ├── threat_alert.dart
+│       └── whatsapp_modal.dart
+├── macos/                         (macOS desktop folder)
+│   ├── Flutter/
+│   │   └── ephemeral/             (generated)
+│   ├── Podfile
+│   ├── Podfile.lock
+│   ├── Pods/                      (generated)
+│   ├── Runner.xcodeproj/
+│   ├── Runner.xcworkspace/
+│   ├── Runner/
+│   │   ├── AppDelegate.swift
+│   │   ├── Assets.xcassets/
+│   │   ├── DebugProfile.entitlements
+│   │   ├── Info.plist
+│   │   ├── MainFlutterWindow.swift
+│   │   ├── Release.entitlements
+│   │   └── (other macOS support files)
+│   └── RunnerTests/
+├── pubspec.lock
+├── pubspec.yaml
+├── README.md
+└── (other root files like .gitignore, analysis_options.yaml)

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class BottomNav extends StatefulWidget {
   final String activeTab;
@@ -26,7 +27,7 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
       'id': 'monitor', 
       'icon_regular': FluentIcons.home_12_regular, 
       'icon_filled': FluentIcons.home_12_filled, 
-      'label': 'Home'
+      'label': 'Monitor'
     },
     {
       'id': 'alerts', 
@@ -36,8 +37,8 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
     },
     {
       'id': 'settings', 
-      'icon_regular': FluentIcons.settings_20_regular, 
-      'icon_filled': FluentIcons.settings_20_filled, 
+      'icon_regular': LucideIcons.settings, 
+      'icon_filled': LucideIcons.settings, 
       'label': 'Settings'
     },
     {
@@ -157,6 +158,9 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
                               ? const Color(0xFF60a5fa)
                               : Colors.white.withOpacity(0.5),
                           size: 24,
+                          fill: isActive
+                                    ? 1.0
+                                    : 0,
                         ),
                         const SizedBox(height: 2),
                         // Label

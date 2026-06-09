@@ -1,13 +1,11 @@
 import 'dart:async';
 import 'dart:typed_data';
-import 'package:camera/camera.dart';
 import 'package:tflite_flutter/tflite_flutter.dart';
 import 'package:image/image.dart' as img;
 
 enum DetectionType { person, fire, weapon }
 
 class MultiModelService {
-  // Separate interpreters for each model
   Interpreter? _personInterpreter;
   Interpreter? _fireInterpreter;
   Interpreter? _weaponInterpreter;
@@ -30,7 +28,6 @@ class MultiModelService {
     try {
       print('🔄 Loading all detection models...');
       
-      // Load models in parallel for faster startup
       await Future.wait([
         _loadPersonModel(),
         _loadFireModel(),
@@ -49,7 +46,7 @@ class MultiModelService {
       _isPersonModelLoaded = true;
       print('✅ Person detection model loaded');
     } catch (e) {
-      print('❌ Failed to load person model: $e');
+      print('⚠️ Person model not found: $e');
     }
   }
 
@@ -59,7 +56,7 @@ class MultiModelService {
       _isFireModelLoaded = true;
       print('✅ Fire detection model loaded');
     } catch (e) {
-      print('❌ Failed to load fire model: $e');
+      print('⚠️ Fire model not found: $e');
     }
   }
 
@@ -69,11 +66,10 @@ class MultiModelService {
       _isWeaponModelLoaded = true;
       print('✅ Weapon detection model loaded');
     } catch (e) {
-      print('❌ Failed to load weapon model: $e');
+      print('⚠️ Weapon model not found: $e');
     }
   }
 
-  // Run detection with specific model
   Future<List<Detection>> detectWithModel(
     Uint8List imageBytes,
     DetectionType type,
@@ -85,25 +81,39 @@ class MultiModelService {
       case DetectionType.person:
         interpreter = _personInterpreter;
         threshold = personThreshold;
+        if (!_isPersonModelLoaded) return [];
         break;
       case DetectionType.fire:
         interpreter = _fireInterpreter;
         threshold = fireThreshold;
+        if (!_isFireModelLoaded) return [];
         break;
       case DetectionType.weapon:
         interpreter = _weaponInterpreter;
         threshold = weaponThreshold;
+        if (!_isWeaponModelLoaded) return [];
         break;
     }
     
     if (interpreter == null) return [];
     
     try {
-      // Preprocess image for model input
-      var input = _preprocessImage(imageBytes, interpreter);
+      // Get input size from model
+      var inputShape = interpreter.getInputTensor(0).shape;
+      int inputSize = inputShape[1] >= 224 ? inputShape[1] : 224;
+      
+      // Preprocess image
+      var input = _preprocessImage(imageBytes, inputSize);
+      if (input.isEmpty) return [];
+      
+      // Prepare output buffer
+      var outputShape = interpreter.getOutputTensor(0).shape;
+      var output = List.filled(
+        outputShape.reduce((a, b) => a * b),
+        0.0,
+      ).reshape(outputShape);
       
       // Run inference
-      var output = _prepareOutputBuffer(interpreter);
       interpreter.run(input, output);
       
       // Process results
@@ -115,102 +125,86 @@ class MultiModelService {
     }
   }
 
-  // Run all detections sequentially (for a single camera)
   Future<Map<DetectionType, List<Detection>>> detectAll(Uint8List imageBytes) async {
     final results = <DetectionType, List<Detection>>{};
     
-    // Run detections in sequence to avoid overwhelming CPU
     results[DetectionType.person] = await detectWithModel(imageBytes, DetectionType.person);
     results[DetectionType.fire] = await detectWithModel(imageBytes, DetectionType.fire);
     results[DetectionType.weapon] = await detectWithModel(imageBytes, DetectionType.weapon);
     
-    return results;
-  }
-
-  // Optimized version that runs models in parallel when CPU can handle it
-  Future<Map<DetectionType, List<Detection>>> detectAllParallel(Uint8List imageBytes) async {
-    final results = <DetectionType, List<Detection>>{};
-    
-    final futures = [
-      detectWithModel(imageBytes, DetectionType.person),
-      detectWithModel(imageBytes, DetectionType.fire),
-      detectWithModel(imageBytes, DetectionType.weapon),
-    ];
-    
-    final detections = await Future.wait(futures);
-    
-    results[DetectionType.person] = detections[0];
-    results[DetectionType.fire] = detections[1];
-    results[DetectionType.weapon] = detections[2];
+    int totalDetections = results.values.fold(0, (sum, list) => sum + list.length);
+    if (totalDetections > 0) {
+      print('🎯 Total detections: person=${results[DetectionType.person]!.length}, fire=${results[DetectionType.fire]!.length}, weapon=${results[DetectionType.weapon]!.length}');
+    }
     
     return results;
   }
 
-  List<List<List<List<double>>>> _preprocessImage(Uint8List imageBytes, Interpreter interpreter) {
-    // Get model input shape
-    var inputShape = interpreter.getInputTensor(0).shape;
-    int inputSize = inputShape[1]; // Usually 224, 320, or 640
-    
-    // Decode and resize image
-    img.Image? image = img.decodeImage(imageBytes);
-    if (image == null) return [];
-    
-    img.Image resized = img.copyResize(image, width: inputSize, height: inputSize);
-    
-    // Convert to normalized tensor
-    var input = List.generate(
-      1,
-      (_) => List.generate(
-        inputSize,
+  List<List<List<List<double>>>> _preprocessImage(Uint8List imageBytes, int inputSize) {
+    try {
+      img.Image? image = img.decodeImage(imageBytes);
+      if (image == null) return [];
+      
+      img.Image resized = img.copyResize(image, width: inputSize, height: inputSize);
+      
+      var input = List.generate(
+        1,
         (_) => List.generate(
           inputSize,
-          (_) => List.filled(3, 0.0),
+          (_) => List.generate(
+            inputSize,
+            (_) => List.filled(3, 0.0),
+          ),
         ),
-      ),
-    );
+      );
 
-    for (int y = 0; y < inputSize; y++) {
-      for (int x = 0; x < inputSize; x++) {
-        final pixel = resized.getPixel(x, y);
-        input[0][y][x][0] = pixel.r / 255.0;
-        input[0][y][x][1] = pixel.g / 255.0;
-        input[0][y][x][2] = pixel.b / 255.0;
+      for (int y = 0; y < inputSize; y++) {
+        for (int x = 0; x < inputSize; x++) {
+          final pixel = resized.getPixel(x, y);
+          input[0][y][x][0] = pixel.r / 255.0;
+          input[0][y][x][1] = pixel.g / 255.0;
+          input[0][y][x][2] = pixel.b / 255.0;
+        }
       }
+
+      return input;
+    } catch (e) {
+      print('❌ Image preprocessing error: $e');
+      return [];
     }
-
-    return input;
-  }
-
-  List _prepareOutputBuffer(Interpreter interpreter) {
-    var outputShape = interpreter.getOutputTensor(0).shape;
-    return List.filled(
-      outputShape.reduce((a, b) => a * b),
-      0.0,
-    ).reshape(outputShape);
   }
 
   List<Detection> _processDetections(List output, DetectionType type, double threshold) {
-    // This processing depends on your model's output format
-    // You'll need to adapt this to match your specific models
-    List<Detection> detections = [];
+    final detections = <Detection>[];
     
-    // Example for YOLO-like output
-    // [batch, boxes, coordinates + classes]
     try {
-      // Parse output based on model architecture
-      // This is a simplified example - adjust to your model
-      for (var detection in output[0]) {
-        double confidence = detection[4]; // objectness score
-        if (confidence > threshold) {
-          detections.add(Detection(
-            bbox: [detection[0], detection[1], detection[2], detection[3]],
-            confidence: confidence,
-            type: type,
-          ));
+      // Handle different output formats
+      if (output is List && output.isNotEmpty) {
+        var detectionsData = output[0];
+        
+        if (detectionsData is List) {
+          for (var detection in detectionsData) {
+            if (detection is List && detection.length >= 5) {
+              double confidence = detection[4] is double ? detection[4] : (detection[4] as num).toDouble();
+              
+              if (confidence > threshold) {
+                detections.add(Detection(
+                  bbox: [
+                    detection[0] is num ? (detection[0] as num).toDouble() : 0.0,
+                    detection[1] is num ? (detection[1] as num).toDouble() : 0.0,
+                    detection[2] is num ? (detection[2] as num).toDouble() : 0.0,
+                    detection[3] is num ? (detection[3] as num).toDouble() : 0.0,
+                  ],
+                  confidence: confidence,
+                  type: type,
+                ));
+              }
+            }
+          }
         }
       }
     } catch (e) {
-      print('❌ Error processing $type detections: $e');
+      // Silently handle - model output format may vary
     }
     
     return detections;
@@ -248,7 +242,7 @@ class Detection {
   bool get isThreat {
     switch (type) {
       case DetectionType.person:
-        return confidence > 0.7; // Higher threshold for persons
+        return confidence > 0.7;
       case DetectionType.fire:
         return confidence > 0.5;
       case DetectionType.weapon:

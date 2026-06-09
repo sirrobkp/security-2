@@ -301,82 +301,82 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ],
                               ),
                               // Add this temporary button in your login screen
-                              ElevatedButton(
-                                onPressed: () async {
-                                  try {
-                                    // Test Firestore write
-                                    await FirebaseFirestore.instance
-                                        .collection('test')
-                                        .doc('connection_test')
-                                        .set({'timestamp': DateTime.now().toString()});
-                                    print('✅ Firestore write successful');
+                              // ElevatedButton(
+                              //   onPressed: () async {
+                              //     try {
+                              //       // Test Firestore write
+                              //       await FirebaseFirestore.instance
+                              //           .collection('test')
+                              //           .doc('connection_test')
+                              //           .set({'timestamp': DateTime.now().toString()});
+                              //       print('✅ Firestore write successful');
 
-                                    // Test Firestore read
-                                    final doc = await FirebaseFirestore.instance
-                                        .collection('test')
-                                        .doc('connection_test')
-                                        .get();
-                                    print('✅ Firestore read successful: ${doc.data()}');
+                              //       // Test Firestore read
+                              //       final doc = await FirebaseFirestore.instance
+                              //           .collection('test')
+                              //           .doc('connection_test')
+                              //           .get();
+                              //       print('✅ Firestore read successful: ${doc.data()}');
 
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text('Firestore connection successful!'),
-                                        backgroundColor: Color(0xFF22c55e),
-                                      ),
-                                    );
-                                  } catch (e) {
-                                    print('❌ Firestore test failed: $e');
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text('Firestore error: $e'),
-                                        backgroundColor: Color(0xFFef4444),
-                                      ),
-                                    );
-                                  }
-                                },
-                                child: Text('Test Firestore'),
-                              ),
+                              //       ScaffoldMessenger.of(context).showSnackBar(
+                              //         const SnackBar(
+                              //           content: Text('Firestore connection successful!'),
+                              //           backgroundColor: Color(0xFF22c55e),
+                              //         ),
+                              //       );
+                              //     } catch (e) {
+                              //       print('❌ Firestore test failed: $e');
+                              //       ScaffoldMessenger.of(context).showSnackBar(
+                              //         SnackBar(
+                              //           content: Text('Firestore error: $e'),
+                              //           backgroundColor: Color(0xFFef4444),
+                              //         ),
+                              //       );
+                              //     }
+                              //   },
+                              //   child: Text('Test Firestore'),
+                              // ),
                               
-                              const SizedBox(height: 20),
+                              // const SizedBox(height: 20),
                               
-                              // Demo Credentials
-                              Container(
-                                padding: const EdgeInsets.all(16),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withOpacity(0.05),
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(
-                                    color: Colors.white.withOpacity(0.1),
-                                  ),
-                                ),
-                                child: Column(
-                                  children: [
-                                    const Text(
-                                      'Demo Credentials',
-                                      style: TextStyle(
-                                        color: Colors.white70,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      'Email: test@example.com',
-                                      style: TextStyle(
-                                        color: Colors.white.withOpacity(0.5),
-                                        fontSize: 11,
-                                      ),
-                                    ),
-                                    Text(
-                                      'Password: password123',
-                                      style: TextStyle(
-                                        color: Colors.white.withOpacity(0.5),
-                                        fontSize: 11,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                              // // Demo Credentials
+                              // Container(
+                              //   padding: const EdgeInsets.all(16),
+                              //   decoration: BoxDecoration(
+                              //     color: Colors.white.withOpacity(0.05),
+                              //     borderRadius: BorderRadius.circular(16),
+                              //     border: Border.all(
+                              //       color: Colors.white.withOpacity(0.1),
+                              //     ),
+                              //   ),
+                              //   child: Column(
+                              //     children: [
+                              //       const Text(
+                              //         'Demo Credentials',
+                              //         style: TextStyle(
+                              //           color: Colors.white70,
+                              //           fontSize: 12,
+                              //           fontWeight: FontWeight.w600,
+                              //         ),
+                              //       ),
+                              //       const SizedBox(height: 8),
+                              //       Text(
+                              //         'Email: test@example.com',
+                              //         style: TextStyle(
+                              //           color: Colors.white.withOpacity(0.5),
+                              //           fontSize: 11,
+                              //         ),
+                              //       ),
+                              //       Text(
+                              //         'Password: password123',
+                              //         style: TextStyle(
+                              //           color: Colors.white.withOpacity(0.5),
+                              //           fontSize: 11,
+                              //         ),
+                              //       ),
+                              //     ],
+                              //   ),
+                              // ),
                               
                               // Extra bottom padding to ensure no dark space
                               const SizedBox(height: 32),

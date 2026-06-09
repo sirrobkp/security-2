@@ -12,10 +12,10 @@ class YoloService {
 
   Future<void> loadModel() async {
     try {
-      // Load YOLOv5 or YOLOv8 model
-      _interpreter = await Interpreter.fromAsset('assets/models/yolov5s.tflite');
+      print('🔍 YOLO: Loading model from assets/models/person_detection.tflite');
+      _interpreter = await Interpreter.fromAsset('assets/models/person_detection.tflite');
       
-      // Load labels
+      // Load labels (COCO dataset + custom threats)
       _labels = [
         'person', 'bicycle', 'car', 'motorcycle', 'airplane', 'bus', 'train', 'truck',
         'boat', 'traffic light', 'fire hydrant', 'stop sign', 'parking meter', 'bench',
@@ -31,22 +31,30 @@ class YoloService {
         'toothbrush', 'gun', 'weapon', 'fire', 'smoke', 'flame'
       ];
       
-      print('YOLO model loaded successfully');
+      final inputShape = _interpreter!.getInputTensor(0).shape;
+      final outputShape = _interpreter!.getOutputTensor(0).shape;
+      print('✅ YOLO model loaded successfully');
+      print('📊 Input shape: $inputShape');
+      print('📊 Output shape: $outputShape');
+      
     } catch (e) {
-      print('Error loading YOLO model: $e');
+      print('❌ Error loading YOLO model: $e');
       rethrow;
     }
   }
 
   Future<List<Map<String, dynamic>>> detect(Uint8List imageBytes, int width, int height) async {
     if (_interpreter == null) {
+      print('❌ YOLO: Model not loaded');
       throw Exception('Model not loaded');
     }
 
     try {
       // Decode image
       img.Image? image = img.decodeImage(imageBytes);
-      if (image == null) return [];
+      if (image == null) {
+        return [];
+      }
 
       // Resize to model input size
       img.Image resizedImage = img.copyResize(
@@ -58,30 +66,118 @@ class YoloService {
       // Prepare input tensor
       var input = _imageToByteListFloat32(resizedImage);
 
-      // Prepare output tensors
+      // Get output shape
       var outputShape = _interpreter!.getOutputTensor(0).shape;
-      var output = List.generate(
-        outputShape[0],
-        (i) => List.generate(
+      
+      List<Map<String, dynamic>> detections = [];
+      
+      // Handle YOLOv8 format [1, 84, 8400]
+      if (outputShape.length >= 3 && outputShape[1] == 84) {
+        var output = List.filled(outputShape[1] * outputShape[2], 0.0);
+        var outputReshaped = List.generate(
           outputShape[1],
-          (j) => List.filled(outputShape[2], 0.0),
-        ),
-      );
-
-      // Run inference
-      _interpreter!.run(input, output);
-
-      // Process detections
-      List<Map<String, dynamic>> detections = _processOutput(output[0]);
-
-      // Apply NMS (Non-Maximum Suppression)
+          (i) => List.filled(outputShape[2], 0.0),
+        );
+        
+        _interpreter!.run(input, output);
+        
+        for (int i = 0; i < outputShape[1]; i++) {
+          for (int j = 0; j < outputShape[2]; j++) {
+            outputReshaped[i][j] = output[i * outputShape[2] + j];
+          }
+        }
+        
+        detections = _processYoloV8Output(outputReshaped);
+      }
+      // Handle YOLOv5 format [1, 25200, 85]
+      else if (outputShape.length >= 3 && outputShape[2] == 85) {
+        var output = List.filled(outputShape[1] * outputShape[2], 0.0);
+        var outputReshaped = List.generate(
+          outputShape[1],
+          (i) => List.filled(outputShape[2], 0.0),
+        );
+        
+        _interpreter!.run(input, output);
+        
+        for (int i = 0; i < outputShape[1]; i++) {
+          for (int j = 0; j < outputShape[2]; j++) {
+            outputReshaped[i][j] = output[i * outputShape[2] + j];
+          }
+        }
+        
+        detections = _processYoloV5Output(outputReshaped);
+      }
+      
+      // Apply NMS
       detections = _applyNMS(detections);
-
+      
       return detections;
+      
     } catch (e) {
-      print('Error during detection: $e');
+      print('❌ YOLO detection error: $e');
       return [];
     }
+  }
+  
+  List<Map<String, dynamic>> _processYoloV8Output(List<List<double>> output) {
+    List<Map<String, dynamic>> detections = [];
+    
+    if (output.isEmpty || output[0].isEmpty) return detections;
+    
+    int numDetections = output[0].length;
+    
+    for (int i = 0; i < numDetections; i++) {
+      double maxConfidence = 0.0;
+      int maxClassId = -1;
+      
+      for (int j = 4; j < output.length; j++) {
+        double confidence = output[j][i];
+        if (confidence > maxConfidence) {
+          maxConfidence = confidence;
+          maxClassId = j - 4;
+        }
+      }
+      
+      if (maxConfidence > CONFIDENCE_THRESHOLD && maxClassId >= 0 && maxClassId < _labels!.length) {
+        detections.add({
+          'bbox': [output[0][i], output[1][i], output[2][i], output[3][i]],
+          'confidence': maxConfidence,
+          'class': maxClassId,
+          'label': _labels![maxClassId],
+        });
+      }
+    }
+    
+    return detections;
+  }
+  
+  List<Map<String, dynamic>> _processYoloV5Output(List<List<double>> output) {
+    List<Map<String, dynamic>> detections = [];
+    
+    for (var detection in output) {
+      if (detection.length < 5) continue;
+      
+      double objectness = detection[4];
+      if (objectness < CONFIDENCE_THRESHOLD) continue;
+      
+      if (detection.length > 5) {
+        List<double> classScores = detection.sublist(5);
+        double maxConfidence = classScores.reduce((a, b) => a > b ? a : b);
+        int classId = classScores.indexOf(maxConfidence);
+        double confidence = objectness * maxConfidence;
+        
+        if (confidence > CONFIDENCE_THRESHOLD && classId < _labels!.length) {
+          detections.add({
+            'bbox': [detection[0], detection[1], detection[2], detection[3]],
+            'confidence': confidence,
+            'class': classId,
+            'label': _labels![classId],
+          });
+        }
+      }
+    }
+    
+    return detections;
   }
 
   List<List<List<List<double>>>> _imageToByteListFloat32(img.Image image) {
@@ -108,36 +204,9 @@ class YoloService {
     return convertedBytes;
   }
 
-  List<Map<String, dynamic>> _processOutput(List<List<double>> output) {
-    List<Map<String, dynamic>> detections = [];
-
-    for (var detection in output) {
-      double confidence = detection[4];
-      
-      if (confidence < CONFIDENCE_THRESHOLD) continue;
-
-      // Get class scores
-      List<double> classScores = detection.sublist(5);
-      int classId = classScores.indexOf(classScores.reduce((a, b) => a > b ? a : b));
-      double classConfidence = classScores[classId];
-
-      if (classConfidence < CONFIDENCE_THRESHOLD) continue;
-
-      detections.add({
-        'bbox': [detection[0], detection[1], detection[2], detection[3]],
-        'confidence': classConfidence,
-        'class': classId,
-        'label': _labels![classId],
-      });
-    }
-
-    return detections;
-  }
-
   List<Map<String, dynamic>> _applyNMS(List<Map<String, dynamic>> detections) {
     if (detections.isEmpty) return [];
 
-    // Sort by confidence
     detections.sort((a, b) => b['confidence'].compareTo(a['confidence']));
 
     List<Map<String, dynamic>> selected = [];

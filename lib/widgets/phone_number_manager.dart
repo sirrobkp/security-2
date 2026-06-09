@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/phone_number.dart';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class PhoneNumberManager extends StatefulWidget {
   final List<PhoneNumber> phoneNumbers;
@@ -52,7 +53,7 @@ class _PhoneNumberManagerState extends State<PhoneNumberManager> {
                       borderRadius: BorderRadius.circular(16),
                     ),
                     child: const Icon(
-                      Icons.phone,
+                      LucideIcons.phone,
                       color: Color(0xFF4ade80),
                       size: 20,
                     ),

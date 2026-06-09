@@ -20,9 +20,38 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   @override
+  void initState() {
+    super.initState();
+    
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final detectionProvider = context.read<DetectionProvider>();
+      final appState = context.read<AppState>();
+      
+      // Initialize services
+      await detectionProvider.initializeServices();
+      detectionProvider.setAppState(appState);
+      
+      // Load detection models FIRST
+      await detectionProvider.initializeModels();
+      
+      // Initialize camera
+      await detectionProvider.initCamera();
+      
+      // Auto-start camera and detection if in home mode
+      if (appState.isHomeMode) {
+        await detectionProvider.startCamera();
+        detectionProvider.startDetection();
+      } else if (appState.isStreetMode) {
+        await detectionProvider.startCamera();
+        // Street mode uses sensors, not camera detection
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     return SubscriptionGuard(
-      requiresSubscription: true, // All features require subscription
+      requiresSubscription: true,
       child: Consumer2<AppState, AuthProvider>(
         builder: (context, appState, authProvider, child) {
           return Scaffold(
@@ -54,9 +83,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         );
                       },
                     ),
+                    
                     Expanded(
                       child: _buildCurrentTab(appState.activeTab),
                     ),
+                    
                     BottomNav(
                       activeTab: appState.activeTab,
                       onTabChange: (tab) => appState.setActiveTab(tab),

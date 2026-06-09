@@ -1,29 +1,37 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
-import 'package:flutter_vlc_player/flutter_vlc_player.dart';
+import 'package:video_player/video_player.dart';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
+import '../services/rtsp_player_service.dart';
+import '../services/camera_manager_service.dart';
 
 class FullscreenCamera extends StatefulWidget {
   final String cameraName;
   final CameraController? phoneController;
-  final VlcPlayerController? rtspController;
+  final VideoPlayerController? videoController;
+  final String? rtspUrl;
   final bool isPhoneCamera;
+  final CameraManagerService? cameraManager;
 
   const FullscreenCamera({
     super.key,
     required this.cameraName,
     this.phoneController,
-    this.rtspController,
+    this.videoController,
+    this.rtspUrl,
     this.isPhoneCamera = false,
+    this.cameraManager,
   });
 
   @override
   State<FullscreenCamera> createState() => _FullscreenCameraState();
 }
 
-class _FullscreenCameraState extends State<FullscreenCamera>
-    with SingleTickerProviderStateMixin {
+class _FullscreenCameraState extends State<FullscreenCamera> with SingleTickerProviderStateMixin {
+  RtspPlayerService? _rtspService;
+  VideoPlayerController? _controller;
+  bool _isInitializing = false;
   bool _controlsVisible = true;
   late AnimationController _controlsAnimationController;
   late Animation<double> _controlsAnimation;
@@ -32,16 +40,37 @@ class _FullscreenCameraState extends State<FullscreenCamera>
   @override
   void initState() {
     super.initState();
-    _controlsAnimationController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 300),
-    );
-    _controlsAnimation = CurvedAnimation(
-      parent: _controlsAnimationController,
-      curve: Curves.easeInOut,
-    );
+    _controlsAnimationController = AnimationController(vsync: this, duration: const Duration(milliseconds: 300));
+    _controlsAnimation = CurvedAnimation(parent: _controlsAnimationController, curve: Curves.easeInOut);
     _controlsAnimationController.forward();
     _startHideControlsTimer();
+    
+    if (!widget.isPhoneCamera && widget.rtspUrl != null) {
+      _initializeRtspPlayer();
+    }
+  }
+
+  Future<void> _initializeRtspPlayer() async {
+    if (_isInitializing) return;
+    _isInitializing = true;
+    try {
+      _rtspService = RtspPlayerService(
+        url: widget.rtspUrl!,
+        cameraId: 'fullscreen',
+        cameraName: widget.cameraName,
+      );
+      _rtspService!.onFrame = (frameBytes) {
+        if (widget.cameraManager != null) {
+          widget.cameraManager!.processFrame('fullscreen', frameBytes);
+        }
+      };
+      _controller = await _rtspService!.initialize();
+      setState(() {});
+    } catch (e) {
+      print('Fullscreen RTSP error: $e');
+    } finally {
+      _isInitializing = false;
+    }
   }
 
   void _startHideControlsTimer() {
@@ -73,6 +102,7 @@ class _FullscreenCameraState extends State<FullscreenCamera>
   void dispose() {
     _hideControlsTimer?.cancel();
     _controlsAnimationController.dispose();
+    _rtspService?.dispose();
     super.dispose();
   }
 
@@ -84,190 +114,102 @@ class _FullscreenCameraState extends State<FullscreenCamera>
         onTap: _toggleControls,
         child: Stack(
           children: [
-            // Camera Feed
             Center(
               child: widget.isPhoneCamera && widget.phoneController != null
                   ? CameraPreview(widget.phoneController!)
-                  : widget.rtspController != null
-                      ? VlcPlayer(
-                          controller: widget.rtspController!,
-                          aspectRatio: 16 / 9,
-                        )
-                      : Container(
-                          color: Colors.black,
-                          child: const Center(
-                            child: Text(
-                              'Camera not available',
-                              style: TextStyle(color: Colors.white),
+                  : _controller != null && _controller!.value.isInitialized
+                      ? VideoPlayer(_controller!)
+                      : _isInitializing
+                          ? const CircularProgressIndicator(color: Color(0xFF3b82f6))
+                          : Container(color: Colors.black, child: const Center(child: Text('Camera not available', style: TextStyle(color: Colors.white)))),
+            ),
+            AnimatedBuilder(
+              animation: _controlsAnimation,
+              builder: (context, child) => Positioned(
+                top: 0, left: 0, right: 0,
+                child: Container(
+                  height: 100,
+                  decoration: BoxDecoration(gradient: LinearGradient(colors: [Colors.black.withOpacity(0.7), Colors.transparent])),
+                  child: SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(color: Colors.black.withOpacity(0.5), borderRadius: BorderRadius.circular(20)),
+                            child: Row(
+                              children: [
+                                Icon(widget.isPhoneCamera ? FluentIcons.phone_12_regular : FluentIcons.video_16_filled, color: Colors.white, size: 16),
+                                const SizedBox(width: 8),
+                                Text(widget.cameraName, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500)),
+                              ],
                             ),
                           ),
-                        ),
-            ),
-
-            // Top Bar (Camera Name, Time, Battery - Placeholder)
-            AnimatedBuilder(
-              animation: _controlsAnimation,
-              builder: (context, child) {
-                return Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: Container(
-                    height: 100,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.black.withOpacity(0.7),
-                          Colors.transparent,
+                          const Spacer(),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(color: Colors.black.withOpacity(0.5), borderRadius: BorderRadius.circular(20)),
+                            child: Text(_getCurrentTime(), style: const TextStyle(color: Colors.white, fontSize: 14)),
+                          ),
                         ],
                       ),
                     ),
-                    child: SafeArea(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Row(
-                          children: [
-                            // Camera Name
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withOpacity(0.5),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    widget.isPhoneCamera
-                                        ? FluentIcons.video_16_filled
-                                        : FluentIcons.video_16_filled,
-                                    color: Colors.white,
-                                    size: 16,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    widget.cameraName,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const Spacer(),
-                            // Time (placeholder - you can add real time)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withOpacity(0.5),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Text(
-                                _getCurrentTime(),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 14,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
                   ),
-                );
-              },
+                ),
+              ),
             ),
-
-            // Bottom Controls (Play/Pause, Exit, etc.)
             AnimatedBuilder(
               animation: _controlsAnimation,
-              builder: (context, child) {
-                return Positioned(
-                  bottom: 0,
-                  left: 0,
-                  right: 0,
-                  child: Container(
-                    height: 100,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.bottomCenter,
-                        end: Alignment.topCenter,
-                        colors: [
-                          Colors.black.withOpacity(0.7),
-                          Colors.transparent,
+              builder: (context, child) => Positioned(
+                bottom: 0, left: 0, right: 0,
+                child: Container(
+                  height: 100,
+                  decoration: BoxDecoration(gradient: LinearGradient(colors: [Colors.black.withOpacity(0.7), Colors.transparent])),
+                  child: SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (!widget.isPhoneCamera && _controller != null)
+                            _buildControlButton(
+                              icon: _controller!.value.isPlaying ? Icons.pause : Icons.play_arrow,
+                              onPressed: () {
+                                if (_controller!.value.isPlaying) {
+                                  _controller!.pause();
+                                } else {
+                                  _controller!.play();
+                                }
+                                setState(() {});
+                              },
+                            ),
+                          if (!widget.isPhoneCamera && _controller != null) const SizedBox(width: 24),
+                          _buildControlButton(
+                            icon: FluentIcons.full_screen_minimize_16_regular,
+                            onPressed: () => Navigator.pop(context),
+                          ),
                         ],
                       ),
                     ),
-                    child: SafeArea(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 24),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            // Play/Pause Button
-                            _buildControlButton(
-                              icon: FluentIcons.play_16_regular,
-                              onPressed: () {
-                                // Implement play/pause logic
-                                print('Play/Pause');
-                              },
-                            ),
-                            const SizedBox(width: 24),
-                            // Exit Fullscreen Button
-                            _buildControlButton(
-                              icon: FluentIcons.full_screen_minimize_16_regular,
-                              onPressed: () {
-                                Navigator.pop(context);
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
                   ),
-                );
-              },
+                ),
+              ),
             ),
-
-            // Center Play Button (when video is paused)
-            // You can add this later for video playback
           ],
         ),
       ),
     );
   }
 
-  Widget _buildControlButton({
-    required IconData icon,
-    required VoidCallback onPressed,
-  }) {
-    return GestureDetector(
-      onTap: onPressed,
-      child: Container(
-        width: 50,
-        height: 50,
-        decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.2),
-          shape: BoxShape.circle,
-        ),
-        child: Icon(
-          icon,
-          color: Colors.white,
-          size: 28,
-        ),
-      ),
-    );
-  }
+  Widget _buildControlButton({required IconData icon, required VoidCallback onPressed}) => GestureDetector(
+    onTap: onPressed,
+    child: Container(
+      width: 50, height: 50,
+      decoration: BoxDecoration(color: Colors.white.withOpacity(0.2), shape: BoxShape.circle),
+      child: Icon(icon, color: Colors.white, size: 28),
+    ),
+  );
 
   String _getCurrentTime() {
     final now = DateTime.now();
