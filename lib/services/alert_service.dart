@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:path_provider/path_provider.dart';
 import '../models/alert.dart';
 import '../models/phone_number.dart';
 import 'twilio_whatsapp_service.dart';
@@ -20,6 +21,29 @@ class AlertService {
   // Twilio service is created directly with hardcoded credentials
   final TwilioWhatsAppService _twilioService = TwilioWhatsAppService();
   
+  Future<String?> _saveSnapshotImage(Uint8List snapshotBytes, String alertType) async {
+    try {
+      final directory = await getApplicationDocumentsDirectory();
+      final alertsDir = Directory('${directory.path}/alerts');
+      if (!await alertsDir.exists()) {
+        await alertsDir.create();
+      }
+      
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      final fileName = '${alertType}_$timestamp.jpg';
+      final filePath = '${alertsDir.path}/$fileName';
+      
+      final file = File(filePath);
+      await file.writeAsBytes(snapshotBytes);
+      
+      print('📸 Snapshot saved to: $filePath');
+      return filePath;
+    } catch (e) {
+      print('❌ Failed to save snapshot: $e');
+      return null;
+    }
+  }
+  
   Future<void> triggerAlert({
     required String type,
     required int confidence,
@@ -27,14 +51,22 @@ class AlertService {
     Uint8List? snapshot,
     File? audioFile,
     bool playSound = true,
+    bool sendWhatsApp = true,
     Position? location,
     String? address,
   }) async {
+    // Save snapshot image to local storage if it's a camera detection
+    String? savedImagePath;
+    if (snapshot != null && (type == 'intrusion' || type == 'fire' || type == 'weapon')) {
+      savedImagePath = await _saveSnapshotImage(snapshot, type);
+    }
+    
     final alert = Alert(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       type: type,
       confidence: confidence,
       timestamp: DateTime.now(),
+      imagePath: savedImagePath,
     );
     
     // Callback for UI
@@ -45,8 +77,8 @@ class AlertService {
       await _playAlarmSound();
     }
     
-    // Send WhatsApp alerts via Twilio (always on, no initialization needed)
-    if (phoneNumbers.isNotEmpty) {
+    // Send WhatsApp alerts via Twilio
+    if (sendWhatsApp && phoneNumbers.isNotEmpty) {
       await _sendWhatsAppAlerts(alert, phoneNumbers, snapshot, audioFile, location, address);
     }
   }

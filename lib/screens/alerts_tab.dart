@@ -3,8 +3,34 @@ import 'package:provider/provider.dart';
 import '../providers/app_state.dart';
 import '../widgets/alert_history_item.dart';
 
-class AlertsTab extends StatelessWidget {
+class AlertsTab extends StatefulWidget {
   const AlertsTab({super.key});
+
+  @override
+  State<AlertsTab> createState() => _AlertsTabState();
+}
+
+class _AlertsTabState extends State<AlertsTab> {
+  @override
+  void initState() {
+    super.initState();
+    // Mark alerts as read and dismiss current threat when user views the Alerts tab
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final appState = Provider.of<AppState>(context, listen: false);
+      
+      // Mark alerts as read (clears the badge)
+      if (appState.unreadAlertCount > 0) {
+        appState.markAlertsAsRead();
+        print('📋 Alerts tab viewed - marking all alerts as read');
+      }
+      
+      // DISMISS THE CURRENT THREAT - Removes red border and rectangle
+      if (appState.currentThreat != null) {
+        appState.dismissCurrentThreat();
+        print('🔴 Threat dismissed - camera view');
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {

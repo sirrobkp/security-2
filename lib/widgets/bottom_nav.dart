@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../providers/app_state.dart';
 
 class BottomNav extends StatefulWidget {
   final String activeTab;
@@ -27,25 +29,25 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
       'id': 'monitor', 
       'icon_regular': FluentIcons.home_12_regular, 
       'icon_filled': FluentIcons.home_12_filled, 
-      'label': 'Monitor'
+      'label': 'Monitor',
     },
     {
       'id': 'alerts', 
       'icon_regular': FluentIcons.warning_12_regular, 
       'icon_filled': FluentIcons.warning_12_filled, 
-      'label': 'Alerts'
+      'label': 'Alerts',
     },
     {
       'id': 'settings', 
       'icon_regular': LucideIcons.settings, 
       'icon_filled': LucideIcons.settings, 
-      'label': 'Settings'
+      'label': 'Settings',
     },
     {
       'id': 'chat', 
       'icon_regular': FluentIcons.person_12_regular, 
       'icon_filled': FluentIcons.person_12_filled, 
-      'label': 'Profile'
+      'label': 'Profile',
     },
   ];
 
@@ -104,85 +106,126 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(32),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.2),
-            blurRadius: 15,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(32),
-        child: Container(
-          height: 70,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+    return Consumer<AppState>(
+      builder: (context, appState, child) {
+        final int alertCount = appState.unreadAlertCount;
+        
+        return Container(
+          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           decoration: BoxDecoration(
-            color: const Color(0xFF0a0e1a).withOpacity(0.7),
-            border: Border(
-              top: BorderSide(
-                color: Colors.white.withOpacity(0.08),
+            borderRadius: BorderRadius.circular(32),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.2),
+                blurRadius: 15,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(32),
+            child: Container(
+              height: 70,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              decoration: BoxDecoration(
+                color: const Color(0xFF0a0e1a).withOpacity(0.7),
+                border: Border(
+                  top: BorderSide(
+                    color: Colors.white.withOpacity(0.08),
+                  ),
+                ),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: List.generate(_items.length, (index) {
+                  final item = _items[index];
+                  final bool isActive = index == _currentIndex;
+                  final bool showBadge = item['id'] == 'alerts' && alertCount > 0;
+                  
+                  return Expanded(
+                    child: GestureDetector(
+                      onTap: () {
+                        if (index != _currentIndex) {
+                          widget.onTabChange(item['id'] as String);
+                        }
+                      },
+                      child: Container(
+                        height: 70,
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: Center(
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  // Icon - Filled when active, regular when inactive
+                                  Icon(
+                                    isActive 
+                                        ? item['icon_filled'] as IconData
+                                        : item['icon_regular'] as IconData,
+                                    color: isActive
+                                        ? const Color(0xFF60a5fa)
+                                        : Colors.white.withOpacity(0.5),
+                                    size: 24,
+                                  ),
+                                  const SizedBox(height: 2),
+                                  // Label
+                                  Text(
+                                    item['label'] as String,
+                                    style: TextStyle(
+                                      color: isActive
+                                          ? const Color(0xFF60a5fa)
+                                          : Colors.white.withOpacity(0.7),
+                                      fontSize: 11,
+                                      fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              // Badge for Alerts - positioned at top-right of the icon
+                              if (showBadge)
+                                Positioned(
+                                  top: -8,
+                                  right: -12,
+                                  child: Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFef4444),
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: const Color(0xFF0a0e1a),
+                                        width: 1.5,
+                                      ),
+                                    ),
+                                    constraints: const BoxConstraints(
+                                      minWidth: 18,
+                                      minHeight: 18,
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        alertCount > 99 ? '99+' : alertCount.toString(),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
               ),
             ),
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: List.generate(_items.length, (index) {
-              final item = _items[index];
-              final bool isActive = index == _currentIndex;
-              
-              return Expanded(
-                child: GestureDetector(
-                  onTap: () {
-                    if (index != _currentIndex) {
-                      widget.onTabChange(item['id'] as String);
-                    }
-                  },
-                  child: Container(
-                    height: 70,
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    margin: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        // Icon - Filled when active, regular when inactive
-                        Icon(
-                          isActive 
-                              ? item['icon_filled'] as IconData
-                              : item['icon_regular'] as IconData,
-                          color: isActive
-                              ? const Color(0xFF60a5fa)
-                              : Colors.white.withOpacity(0.5),
-                          size: 24,
-                          fill: isActive
-                                    ? 1.0
-                                    : 0,
-                        ),
-                        const SizedBox(height: 2),
-                        // Label
-                        Text(
-                          item['label'] as String,
-                          style: TextStyle(
-                            color: isActive
-                                ? const Color(0xFF60a5fa)
-                                : Colors.white.withOpacity(0.7),
-                            fontSize: 11,
-                            fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            }),
-          ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

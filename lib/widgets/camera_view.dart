@@ -1,257 +1,558 @@
+import 'dart:async';
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/material.dart';
-import 'package:camera/camera.dart';
-import 'motion_overlay.dart';
+import 'package:flutter/services.dart';
+import 'dart:ui' as ui;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
-class CameraView extends StatelessWidget {
-  final bool isConnected;
-  final CameraController? cameraController;
-  final bool isMotionDetected;
-  final double motionIntensity;
-  final Widget? overlayWidget;
+class CameraView extends StatefulWidget {
+  final bool isLive;
+  final String cameraId;
+  final bool threatDetected;
+  final Widget? cameraFeed;
+  final VoidCallback? onPersonDetectionToggle;
+  final VoidCallback? onFireDetectionToggle;
+  final bool personDetectionEnabled;
+  final bool fireDetectionEnabled;
 
   const CameraView({
     super.key,
-    required this.isConnected,
-    this.cameraController,
-    this.isMotionDetected = false,
-    this.motionIntensity = 0.0,
-    this.overlayWidget,
+    this.isLive = true,
+    this.cameraId = "CAM 01",
+    this.threatDetected = false,
+    this.cameraFeed,
+    this.onPersonDetectionToggle,
+    this.onFireDetectionToggle,
+    this.personDetectionEnabled = true,
+    this.fireDetectionEnabled = true,
   });
 
   @override
+  State<CameraView> createState() => _CameraViewState();
+}
+
+class _CameraViewState extends State<CameraView>
+    with TickerProviderStateMixin {
+  late AnimationController _scanLineController;
+  late AnimationController _livePulseController;
+  late AnimationController _threatBorderController;
+  Timer? _timer;
+  DateTime _currentTime = DateTime.now();
+
+  @override
+  void initState() {
+    super.initState();
+    
+    _scanLineController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 3),
+    )..repeat();
+    
+    _livePulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 800),
+    )..repeat(reverse: true);
+    
+    _threatBorderController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 500),
+    )..repeat(reverse: true);
+    
+    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (mounted) {
+        setState(() {
+          _currentTime = DateTime.now();
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _scanLineController.dispose();
+    _livePulseController.dispose();
+    _threatBorderController.dispose();
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  String _formatTimestamp() {
+    return '${_currentTime.year}-${_currentTime.month.toString().padLeft(2, '0')}-${_currentTime.day.toString().padLeft(2, '0')}  ${_currentTime.hour.toString().padLeft(2, '0')}:${_currentTime.minute.toString().padLeft(2, '0')}:${_currentTime.second.toString().padLeft(2, '0')}';
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (!isConnected) {
-      return _buildDisconnectedView();
-    }
-
-    if (cameraController == null || !cameraController!.value.isInitialized) {
-      return _buildLoadingView();
-    }
-
-    return _buildCameraView();
-  }
-
-  Widget _buildDisconnectedView() {
-    return AspectRatio(
-      aspectRatio: 9 / 16,
-      child: Container(
-        decoration: BoxDecoration(
-          color: const Color(0xFF111827).withOpacity(0.5),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(
-            color: Colors.white.withOpacity(0.05),
+    return AnimatedBuilder(
+      animation: _threatBorderController,
+      builder: (context, child) {
+        return Container(
+          margin: const EdgeInsets.symmetric(vertical: 0),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF00D4FF).withOpacity(0.15),
+                blurRadius: 20,
+                spreadRadius: 2,
+              ),
+            ],
+            border: widget.threatDetected
+                ? Border.all(
+                    color: const Color(0xFFFF3B3B).withOpacity(0.5 + _threatBorderController.value * 0.5),
+                    width: 2,
+                  )
+                : null,
           ),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1f2937).withOpacity(0.5),
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: Icon(
-                Icons.videocam_off,
-                size: 48,
-                color: Colors.white.withOpacity(0.3),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'No Camera Connected',
-              style: TextStyle(
-                color: Colors.white.withOpacity(0.6),
-                fontSize: 16,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Connect your camera in settings',
-              style: TextStyle(
-                color: Colors.white.withOpacity(0.4),
-                fontSize: 14,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildLoadingView() {
-    return AspectRatio(
-      aspectRatio: 9 / 16,
-      child: Container(
-        decoration: BoxDecoration(
-          color: Colors.black,
-          borderRadius: BorderRadius.circular(24),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(
-              Icons.videocam,
-              size: 64,
-              color: Colors.white30,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Connecting to stream...',
-              style: TextStyle(
-                color: Colors.white.withOpacity(0.5),
-                fontSize: 14,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCameraView() {
-    return AspectRatio(
-      aspectRatio: 9 / 16,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            CameraPreview(cameraController!),
-            
-            // Motion Detection Overlay
-            MotionOverlay(
-              isMotionDetected: isMotionDetected,
-              motionIntensity: motionIntensity,
-            ),
-            
-            // Custom Overlay (for detection boxes, etc.)
-            if (overlayWidget != null) overlayWidget!,
-            
-            // Gradient Overlay
-            Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.black.withOpacity(0.4),
-                    Colors.transparent,
-                    Colors.black.withOpacity(0.6),
-                  ],
-                ),
-              ),
-            ),
-            
-            // Live Indicator
-            Positioned(
-              top: 16,
-              left: 16,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFef4444).withOpacity(0.9),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: const BoxDecoration(
-                        color: Colors.white,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Text(
-                      'LIVE',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            
-            // Street Mode Indicator
-            // if (isConnected)
-            //   Positioned(
-            //     top: 16,
-            //     right: 16,
-            //     child: Container(
-            //       padding: const EdgeInsets.symmetric(
-            //         horizontal: 12,
-            //         vertical: 8,
-            //       ),
-            //       decoration: BoxDecoration(
-            //         color: Colors.black.withOpacity(0.6),
-            //         borderRadius: BorderRadius.circular(20),
-            //         border: Border.all(
-            //           color: Colors.blue.withOpacity(0.3),
-            //         ),
-            //       ),
-            //       child: Row(
-            //         mainAxisSize: MainAxisSize.min,
-            //         children: [
-            //           Icon(
-            //             Icons.sensors,
-            //             color: Colors.blue,
-            //             size: 14,
-            //           ),
-            //           const SizedBox(width: 4),
-            //           const Text(
-            //             'STREET MODE',
-            //             style: TextStyle(
-            //               color: Colors.white,
-            //               fontSize: 10,
-            //               fontWeight: FontWeight.w600,
-            //             ),
-            //           ),
-            //         ],
-            //       ),
-            //     ),
-            //   ),
-            
-            // Controls
-            Positioned(
-              bottom: 16,
-              left: 16,
-              right: 16,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  _buildControlButton(Icons.videocam),
-                  _buildControlButton(Icons.fullscreen),
+                  // Camera Feed
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xFF0D1117), Color(0xFF1A2332)],
+                      ),
+                    ),
+                    child: widget.cameraFeed ?? _buildPlaceholderFeed(),
+                  ),
+
+                  // Grid Overlay - Smaller squares (more grid lines)
+                  CustomPaint(
+                    painter: SurveillanceGridPainter(
+                      threatDetected: widget.threatDetected,
+                    ),
+                    size: Size.infinite,
+                  ),
+
+                  // Scan Line Animation
+                  _buildScanLine(),
+
+                  // LIVE Badge (Top Left)
+                  Positioned(
+                    top: 12,
+                    left: 12,
+                    child: _buildLiveBadge(),
+                  ),
+
+                  // Camera Info Badge (Top Right)
+                  Positioned(
+                    top: 12,
+                    right: 12,
+                    child: _buildCameraInfoBadge(),
+                  ),
+
+                  // Timestamp (Bottom Left)
+                  Positioned(
+                    bottom: 12,
+                    left: 12,
+                    child: _buildTimestamp(),
+                  ),
+
+                  // Status Icons (Bottom Right)
+                  Positioned(
+                    bottom: 12,
+                    right: 12,
+                    child: _buildStatusIcons(),
+                  ),
+
+                  // Threat Detection Overlay
+                  if (widget.threatDetected) _buildThreatOverlay(),
                 ],
               ),
             ),
-          ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildScanLine() {
+    return AnimatedBuilder(
+      animation: _scanLineController,
+      builder: (context, child) {
+        return Positioned(
+          top: _scanLineController.value * (MediaQuery.of(context).size.height - 200),
+          left: 0,
+          right: 0,
+          child: Container(
+            height: 2,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  Colors.transparent,
+                  const Color(0xFF00D4FF).withOpacity(0.8),
+                  Colors.transparent,
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPlaceholderFeed() {
+    return Container(
+      color: const Color(0xFF0D1117),
+      child: const Center(
+        child: Icon(
+          Icons.videocam_off,
+          color: Colors.white24,
+          size: 48,
         ),
       ),
     );
   }
 
-  Widget _buildControlButton(IconData icon) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.black.withOpacity(0.4),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Icon(
-        icon,
-        color: Colors.white,
-        size: 20,
+  Widget _buildLiveBadge() {
+    return AnimatedBuilder(
+      animation: _livePulseController,
+      builder: (context, child) {
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFF3B3B).withOpacity(0.85),
+            borderRadius: BorderRadius.circular(8),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFFFF3B3B).withOpacity(0.4),
+                blurRadius: 8,
+                spreadRadius: 1,
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.white.withOpacity(0.8),
+                      blurRadius: 4,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              const Text(
+                'LIVE',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 1.5,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildCameraInfoBadge() {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: Colors.black.withOpacity(0.6),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.white.withOpacity(0.2)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                FluentIcons.video_16_filled,
+                size: 10,
+                color: Color.fromARGB(255, 247, 248, 248),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                widget.cameraId,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
+  }
+
+  Widget _buildTimestamp() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.5),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        _formatTimestamp(),
+        style: const TextStyle(
+          fontFamily: 'Courier',
+          color: Color.fromARGB(255, 251, 252, 252),
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 1,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusIcons() {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: Colors.black.withOpacity(0.5),
+            borderRadius: BorderRadius.circular(20),
+            // border: Border.all(
+            //   color: const Color(0xFF00D4FF).withOpacity(0.3),
+            //   width: 0.5,
+            // ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              GestureDetector(
+                onTap: widget.onPersonDetectionToggle,
+                child: Icon(
+                  widget.personDetectionEnabled
+                      ? LucideIcons.shield
+                      : LucideIcons.shield,
+                  size: 14,
+                  color: widget.personDetectionEnabled
+                      ? const Color(0xFF00FF88)
+                      : Colors.white,
+                ),
+              ),
+              const SizedBox(width: 12),
+              GestureDetector(
+                onTap: widget.onFireDetectionToggle,
+                child: Icon(
+                  widget.fireDetectionEnabled ? Icons.local_fire_department : Icons.local_fire_department,
+                  size: 14,
+                  color: widget.fireDetectionEnabled
+                      ? const Color(0xFFFF6600)
+                      : Colors.white,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildThreatOverlay() {
+    return Positioned.fill(
+      child: Stack(
+        children: [
+          Container(
+            color: Colors.black.withOpacity(0.3),
+          ),
+          Positioned(
+            top: MediaQuery.of(context).size.height * 0.25,
+            left: MediaQuery.of(context).size.width * 0.2,
+            right: MediaQuery.of(context).size.width * 0.2,
+            bottom: MediaQuery.of(context).size.height * 0.45,
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border.all(
+                  color: const Color(0xFFFF3B3B),
+                  width: 2,
+                ),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Stack(
+                children: [
+                  Positioned(
+                    top: -4,
+                    left: -4,
+                    child: Container(
+                      width: 12,
+                      height: 12,
+                      decoration: BoxDecoration(
+                        border: Border(
+                          top: BorderSide(color: const Color(0xFFFF3B3B), width: 2),
+                          left: BorderSide(color: const Color(0xFFFF3B3B), width: 2),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    top: -4,
+                    right: -4,
+                    child: Container(
+                      width: 12,
+                      height: 12,
+                      decoration: BoxDecoration(
+                        border: Border(
+                          top: BorderSide(color: const Color(0xFFFF3B3B), width: 2),
+                          right: BorderSide(color: const Color(0xFFFF3B3B), width: 2),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    bottom: -4,
+                    left: -4,
+                    child: Container(
+                      width: 12,
+                      height: 12,
+                      decoration: BoxDecoration(
+                        border: Border(
+                          bottom: BorderSide(color: const Color(0xFFFF3B3B), width: 2),
+                          left: BorderSide(color: const Color(0xFFFF3B3B), width: 2),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    bottom: -4,
+                    right: -4,
+                    child: Container(
+                      width: 12,
+                      height: 12,
+                      decoration: BoxDecoration(
+                        border: Border(
+                          bottom: BorderSide(color: const Color(0xFFFF3B3B), width: 2),
+                          right: BorderSide(color: const Color(0xFFFF3B3B), width: 2),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    top: -20,
+                    left: 0,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFF3B3B),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.warning, size: 10, color: Colors.white),
+                          SizedBox(width: 4),
+                          Text(
+                            'THREAT DETECTED',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// Custom Painter for Surveillance Grid - PERFECT SQUARES
+class SurveillanceGridPainter extends CustomPainter {
+  final bool threatDetected;
+
+  SurveillanceGridPainter({this.threatDetected = false});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xFF00D4FF).withOpacity(threatDetected ? 0.35 : 0.25)
+      ..strokeWidth = 0.6
+      ..style = PaintingStyle.stroke;
+
+    final double width = size.width;
+    final double height = size.height;
+
+    // Horizontal lines for 9 rows (creates square cells with 16 columns)
+    for (int i = 1; i <= 8; i++) {
+      final y = (height / 9) * i;
+      canvas.drawLine(Offset(0, y), Offset(width, y), paint);
+    }
+
+    // Vertical lines for 16 columns (creates square cells with 9 rows)
+    for (int i = 1; i <= 15; i++) {
+      final x = (width / 16) * i;
+      canvas.drawLine(Offset(x, 0), Offset(x, height), paint);
+    }
+
+    // Corner bracket markers
+    final cornerPaint = Paint()
+      ..color = const Color(0xFF00D4FF).withOpacity(0.6)
+      ..strokeWidth = 1.5
+      ..style = PaintingStyle.stroke;
+
+    // Draw corner brackets
+    _drawCornerBracket(canvas, Offset(0, 0), cornerPaint, isTopLeft: true);
+    _drawCornerBracket(canvas, Offset(width, 0), cornerPaint, isTopRight: true);
+    _drawCornerBracket(canvas, Offset(0, height), cornerPaint, isBottomLeft: true);
+    _drawCornerBracket(canvas, Offset(width, height), cornerPaint, isBottomRight: true);
+
+    // Center crosshair
+    final crosshairPaint = Paint()
+      ..color = const Color(0xFF00FF88).withOpacity(0.4)
+      ..strokeWidth = 1.2
+      ..style = PaintingStyle.stroke;
+
+    final centerX = width / 2;
+    final centerY = height / 2;
+
+    canvas.drawLine(Offset(centerX - 12, centerY), Offset(centerX + 12, centerY), crosshairPaint);
+    canvas.drawLine(Offset(centerX, centerY - 12), Offset(centerX, centerY + 12), crosshairPaint);
+  }
+
+  void _drawCornerBracket(Canvas canvas, Offset pos, Paint paint,
+      {bool isTopLeft = false, bool isTopRight = false, bool isBottomLeft = false, bool isBottomRight = false}) {
+    const int armLength = 10;
+
+    if (isTopLeft) {
+      canvas.drawLine(Offset(pos.dx + armLength, pos.dy), pos, paint);
+      canvas.drawLine(pos, Offset(pos.dx, pos.dy + armLength), paint);
+    } else if (isTopRight) {
+      canvas.drawLine(Offset(pos.dx - armLength, pos.dy), pos, paint);
+      canvas.drawLine(pos, Offset(pos.dx, pos.dy + armLength), paint);
+    } else if (isBottomLeft) {
+      canvas.drawLine(Offset(pos.dx + armLength, pos.dy), pos, paint);
+      canvas.drawLine(pos, Offset(pos.dx, pos.dy - armLength), paint);
+    } else if (isBottomRight) {
+      canvas.drawLine(Offset(pos.dx - armLength, pos.dy), pos, paint);
+      canvas.drawLine(pos, Offset(pos.dx, pos.dy - armLength), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant SurveillanceGridPainter oldDelegate) {
+    return oldDelegate.threatDetected != threatDetected;
   }
 }

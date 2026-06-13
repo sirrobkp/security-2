@@ -135,7 +135,7 @@ class _SettingsTabState extends State<SettingsTab> {
                     const SizedBox(height: 12),
                     _buildModeCard(
                       title: '🚶 Street Mode',
-                      description: 'Full sensor monitoring: accelerometer for panic, light for pocket detection, and SOS alert via volume buttons.',
+                      description: 'Full sensor monitoring: accelerometer for panic, pocket detection, and SOS alert via volume buttons.',
                       isSelected: appState.isStreetMode,
                       onTap: () => appState.setStreetMode(true),
                       colors: const [Color(0xFFf97316), Color(0xFFea580c)],
@@ -166,22 +166,22 @@ class _SettingsTabState extends State<SettingsTab> {
                       const SizedBox(height: 16),
                       _buildToggle('Intrusion Detection', 'Detect unauthorized persons',
                         appState.detectionSettings['intrusion'] ?? false,
-                        () => appState.toggleDetectionSetting('intrusion')),
+                        () => detectionProvider.toggleDetectionSetting('intrusion')),
                       const SizedBox(height: 16),
                       _buildToggle('Fire Detection', 'Detect smoke and flames',
                         appState.detectionSettings['fire'] ?? false,
-                        () => appState.toggleDetectionSetting('fire')),
+                        () => detectionProvider.toggleDetectionSetting('fire')),
                       const SizedBox(height: 16),
                       _buildToggle('Weapon Detection', 'Detect dangerous objects',
                         appState.detectionSettings['weapon'] ?? false,
-                        () => appState.toggleDetectionSetting('weapon')),
+                        () => detectionProvider.toggleDetectionSetting('weapon')),
                     ],
                   ),
                 ),
                 const SizedBox(height: 20),
               ],
 
-              // Street Mode Settings
+              // Street Mode Settings - Info cards instead of toggles
               if (appState.isStreetMode) ...[
                 _buildSection(
                   icon: Icons.sensors,
@@ -199,85 +199,73 @@ class _SettingsTabState extends State<SettingsTab> {
                           detectionProvider.setPanicThreshold(value);
                         },
                       ),
+                      const SizedBox(height: 20),
+                      // SOS Info Card
+                      _buildInfoCard(
+                        icon: Icons.sos,
+                        iconColor: const Color(0xFFef4444),
+                        title: 'SOS Alert',
+                        description: 'Press the volume button 3 times quickly to trigger an emergency SOS alert. This will send your location and an audio recording to your emergency contacts.',
+                        steps: [
+                          'Press Volume Down 3 times within 1.5 seconds',
+                          'App will vibrate to confirm SOS triggered',
+                          'Location and 30-second audio will be sent to emergency contacts',
+                        ],
+                      ),
                       const SizedBox(height: 16),
-                      _buildToggle('SOS Alert', 'Press volume button 3 times to send emergency SOS',
-                        appState.securitySettings.sosEnabled,
-                        () => appState.setSosEnabled(!appState.securitySettings.sosEnabled)),
-                      const SizedBox(height: 16),
-                      _buildToggle('Pocket Detection', 'Auto-adjust sensitivity when phone is in pocket',
-                        appState.securitySettings.pocketDetectionEnabled,
-                        () => appState.setPocketDetection(!appState.securitySettings.pocketDetectionEnabled)),
+                      // Pocket Detection Info Card
+                      _buildInfoCard(
+                        icon: Icons.smartphone,
+                        iconColor: const Color(0xFF22c55e),
+                        title: 'Pocket Detection',
+                        description: 'Automatically detects when your phone is in your pocket and adjusts alarm behavior to prevent false alarms.',
+                        steps: [
+                          'Press Volume Down 2 times quickly to manually mute/unmute alarm',
+                          'Phone in pocket = Alarm automatically MUTED',
+                          'Phone taken from pocket = Alarm automatically UNMUTED + THEFT ALERT',
+                        ],
+                      ),
                     ],
                   ),
                 ),
                 const SizedBox(height: 20),
               ],
 
-              // Alert Settings
+              // Alert Settings - Simplified with toggle only
               _buildSection(
                 icon: Icons.notifications,
                 iconColor: const Color(0xFFef4444),
                 title: 'Alert Settings',
                 child: Column(
                   children: [
-                    _buildToggle('Sound Alarm', 'Play loud alarm when threat detected',
+                    _buildToggle('Sound Alarm', 'Play loud alarm when camera detects a threat',
                       appState.securitySettings.soundAlarmEnabled,
                       () => appState.setSoundAlarm(!appState.securitySettings.soundAlarmEnabled)),
                     const SizedBox(height: 16),
-                    _buildToggle('Twilio WhatsApp', 'Send alerts via Twilio WhatsApp API',
+                    _buildToggle('Twilio WhatsApp', 'Send camera detection alerts via WhatsApp',
                       appState.securitySettings.twilioEnabled,
-                      () => appState.setTwilioSettings(
-                        enabled: !appState.securitySettings.twilioEnabled,
-                        accountSid: appState.securitySettings.twilioAccountSid,
-                        authToken: appState.securitySettings.twilioAuthToken,
-                        fromNumber: appState.securitySettings.twilioFromNumber,
-                      )),
-                    if (appState.securitySettings.twilioEnabled) ...[
-                      const SizedBox(height: 16),
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(color: Colors.white.withOpacity(0.05), borderRadius: BorderRadius.circular(16)),
-                        child: Column(
-                          children: [
-                            TextField(
-                              style: const TextStyle(color: Colors.white, fontSize: 13),
-                              decoration: InputDecoration(
-                                labelText: 'Twilio Account SID',
-                                labelStyle: TextStyle(color: Colors.white.withOpacity(0.7)),
-                                hintText: 'ACxxxxxxxxxxxx',
-                                filled: true,
-                                fillColor: Colors.white.withOpacity(0.05),
-                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            TextField(
-                              style: const TextStyle(color: Colors.white, fontSize: 13),
-                              obscureText: true,
-                              decoration: InputDecoration(
-                                labelText: 'Auth Token',
-                                labelStyle: TextStyle(color: Colors.white.withOpacity(0.7)),
-                                filled: true,
-                                fillColor: Colors.white.withOpacity(0.05),
-                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            TextField(
-                              style: const TextStyle(color: Colors.white, fontSize: 13),
-                              decoration: InputDecoration(
-                                labelText: 'From WhatsApp Number',
-                                labelStyle: TextStyle(color: Colors.white.withOpacity(0.7)),
-                                hintText: 'whatsapp:+14155238886',
-                                filled: true,
-                                fillColor: Colors.white.withOpacity(0.05),
-                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                              ),
-                            ),
-                          ],
-                        ),
+                      () => appState.setTwilioEnabled(!appState.securitySettings.twilioEnabled)),
+                    Container(
+                      margin: const EdgeInsets.only(top: 12),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF3b82f6).withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFF3b82f6).withOpacity(0.3)),
                       ),
-                    ],
+                      child: Row(
+                        children: [
+                          const Icon(Icons.info_outline, color: Color(0xFF60a5fa), size: 16),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'WhatsApp alerts are pre-configured. Toggle on/off to enable/disable sending for camera detections. SOS and Theft alerts are always sent.',
+                              style: TextStyle(color: Colors.white.withOpacity(0.7), fontSize: 12),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -533,11 +521,6 @@ class _SettingsTabState extends State<SettingsTab> {
                                     if (appState.isHomeMode) detectionProvider.startDetection();
                                   }
                                   
-                                  // Start SOS listener if in street mode
-                                  if (appState.isStreetMode && appState.securitySettings.sosEnabled) {
-                                    detectionProvider.startSosListener();
-                                  }
-                                  
                                   appState.setConnected(true);
                                 },
                                 style: ElevatedButton.styleFrom(
@@ -582,15 +565,15 @@ class _SettingsTabState extends State<SettingsTab> {
                   children: [
                     _buildToggle('Motion Detection', 'Detect unauthorized persons',
                       appState.detectionSettings['intrusion'] ?? false,
-                      () => appState.toggleDetectionSetting('intrusion')),
+                      () => detectionProvider.toggleDetectionSetting('intrusion')),
                     const SizedBox(height: 16),
                     _buildToggle('Fire Detection', 'Detect smoke and flames',
                       appState.detectionSettings['fire'] ?? false,
-                      () => appState.toggleDetectionSetting('fire')),
+                      () => detectionProvider.toggleDetectionSetting('fire')),
                     const SizedBox(height: 16),
                     _buildToggle('Weapon Detection', 'Detect dangerous objects',
                       appState.detectionSettings['weapon'] ?? false,
-                      () => appState.toggleDetectionSetting('weapon')),
+                      () => detectionProvider.toggleDetectionSetting('weapon')),
                   ],
                 ),
               ),
@@ -734,6 +717,101 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
         Switch(value: value, onChanged: (_) => onToggle(), activeColor: const Color(0xFF3b82f6)),
       ],
+    );
+  }
+
+  // Info Card Widget for instructions
+  Widget _buildInfoCard({
+    required IconData icon,
+    required Color iconColor,
+    required String title,
+    required String description,
+    required List<String> steps,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.05),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: iconColor.withOpacity(0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: iconColor.withOpacity(0.2),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, color: iconColor, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                title,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            description,
+            style: TextStyle(
+              color: Colors.white.withOpacity(0.7),
+              fontSize: 13,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.3),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'How to use:',
+                  style: TextStyle(
+                    color: Color(0xFF60a5fa),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ...steps.map((step) => Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '• ',
+                        style: TextStyle(color: iconColor, fontSize: 12),
+                      ),
+                      Expanded(
+                        child: Text(
+                          step,
+                          style: TextStyle(
+                            color: Colors.white.withOpacity(0.8),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

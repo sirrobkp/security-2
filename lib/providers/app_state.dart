@@ -20,6 +20,7 @@ class AppState extends ChangeNotifier {
   String _videoSource = 'camera';
   String? _uploadedVideoPath;
   Alert? _currentThreat;
+  int _unreadAlertCount = 0;
   final List<Alert> _alertHistory = [];
   List<PhoneNumber> _phoneNumbers = [];
   final Map<String, bool> _detectionSettings = {
@@ -33,7 +34,7 @@ class AppState extends ChangeNotifier {
   bool _isStreetMode = false;
   bool _isAudioAnalyzing = false;
   String _lastDetectedSound = '';
-  bool _sosEnabled = true; // ADDED: SOS enabled flag
+  bool _sosEnabled = true;
   
   // RTSP Configs
   List<Map<String, String>> _rtspConfigs = [];
@@ -42,6 +43,7 @@ class AppState extends ChangeNotifier {
   String get activeTab => _activeTab;
   bool get isConnected => _isConnected;
   String get rtspUrl => _rtspUrl;
+  int get unreadAlertCount => _unreadAlertCount;
   String get videoSource => _videoSource;
   String? get uploadedVideoPath => _uploadedVideoPath;
   Alert? get currentThreat => _currentThreat;
@@ -54,7 +56,7 @@ class AppState extends ChangeNotifier {
   bool get isAudioAnalyzing => _isAudioAnalyzing;
   String get lastDetectedSound => _lastDetectedSound;
   List<Map<String, String>> get rtspConfigs => _rtspConfigs;
-  bool get sosEnabled => _sosEnabled; // ADDED: SOS enabled getter
+  bool get sosEnabled => _sosEnabled;
 
   AppState() {
     _loadSettings();
@@ -89,7 +91,7 @@ class AppState extends ChangeNotifier {
           _uploadedVideoPath = data['uploadedVideoPath']?.toString();
           _isHomeMode = data['isHomeMode'] ?? true;
           _isStreetMode = !_isHomeMode;
-          _sosEnabled = data['sosEnabled'] ?? true; // ADDED: Load SOS setting
+          _sosEnabled = data['sosEnabled'] ?? true;
           
           notifyListeners();
           print('✅ Data loaded from Firestore: ${_rtspConfigs.length} RTSP configs, SOS: $_sosEnabled');
@@ -100,12 +102,19 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  void markAlertsAsRead() {
+    if (_unreadAlertCount > 0) {
+      _unreadAlertCount = 0;
+      notifyListeners();
+      print('🔔 Alerts marked as read, badge cleared');
+    }
+  }
+
   Future<void> _saveToFirestore() async {
     try {
       final userId = FirebaseAuth.instance.currentUser?.uid;
       if (userId == null) return;
       
-      // Convert List<Map<String, String>> to List<Map<String, dynamic>> for Firestore
       final rtspConfigsForFirestore = _rtspConfigs.map((config) => {
         'name': config['name'],
         'url': config['url'],
@@ -117,7 +126,7 @@ class AppState extends ChangeNotifier {
         'videoSource': _videoSource,
         'uploadedVideoPath': _uploadedVideoPath,
         'isHomeMode': _isHomeMode,
-        'sosEnabled': _sosEnabled, // ADDED: Save SOS setting
+        'sosEnabled': _sosEnabled,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
       
@@ -134,7 +143,7 @@ class AppState extends ChangeNotifier {
     _uploadedVideoPath = prefs.getString('uploaded_video_path');
     _isHomeMode = prefs.getBool('is_home_mode') ?? true;
     _isStreetMode = !_isHomeMode;
-    _sosEnabled = prefs.getBool('sos_enabled') ?? true; // ADDED: Load SOS from prefs
+    _sosEnabled = prefs.getBool('sos_enabled') ?? true;
     notifyListeners();
   }
 
@@ -181,6 +190,7 @@ class AppState extends ChangeNotifier {
     _currentThreat = threat;
     if (threat != null) {
       _alertHistory.insert(0, threat);
+      _unreadAlertCount++;
       _saveAlertHistory();
     }
     notifyListeners();
@@ -285,7 +295,6 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ADDED: SOS setter method
   void setSosEnabled(bool enabled) {
     _sosEnabled = enabled;
     _securitySettings.sosEnabled = enabled;
@@ -295,6 +304,13 @@ class AppState extends ChangeNotifier {
     prefs.then((pref) => pref.setBool('sos_enabled', enabled));
     notifyListeners();
     print('🆘 SOS enabled set to: $enabled');
+  }
+
+  void setTwilioEnabled(bool enabled) {
+    _securitySettings.twilioEnabled = enabled;
+    _saveSecuritySettings();
+    notifyListeners();
+    print('📱 Twilio WhatsApp ${enabled ? "ENABLED" : "DISABLED"} for camera detections');
   }
 
   void setTwilioSettings({

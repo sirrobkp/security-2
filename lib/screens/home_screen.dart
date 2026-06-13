@@ -110,6 +110,8 @@ class _HomeScreenState extends State<HomeScreen> {
         return const AlertsTab();
       case 'settings':
         return const SettingsTab();
+      case 'chat':  
+        return const ProfileScreen();
       default:
         return const MonitorTab();
     }

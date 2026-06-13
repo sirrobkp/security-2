@@ -127,7 +127,7 @@ class DetectionProvider extends ChangeNotifier {
   Future<void> initializeModels() async {
     try {
       await _homeModeService.initialize();
-      print('✅ Home Mode Service with isolate worker initialized');
+      print('✅ Home Mode Service initialized');
     } catch (e) {
       print('❌ Failed to initialize models: $e');
     }
@@ -279,6 +279,8 @@ class DetectionProvider extends ChangeNotifier {
       );
       _appState?.setCurrentThreat(theftAlert);
       _alertService.forcePlayAlarm();
+      // Also send WhatsApp for theft
+      _triggerAlert(type: 'theft', confidence: 100);
     };
 
     _streetModeService.onSOSTriggered = () {
@@ -316,6 +318,29 @@ class DetectionProvider extends ChangeNotifier {
     _appState = appState;
     _sosEnabled = appState.sosEnabled;
     _streetModeService.setPocketDetectionEnabled(appState.securitySettings.pocketDetectionEnabled);
+    // Sync detection settings
+    updateDetectionSettings();
+  }
+
+  void updateDetectionSettings() {
+    if (_appState == null) return;
+    
+    _homeModeService.setIntrusionDetectionEnabled(
+      _appState!.detectionSettings['intrusion'] ?? true
+    );
+    _homeModeService.setFireDetectionEnabled(
+      _appState!.detectionSettings['fire'] ?? true
+    );
+    _homeModeService.setWeaponDetectionEnabled(
+      _appState!.detectionSettings['weapon'] ?? true
+    );
+    
+    print('📋 Detection settings synced: intrusion=${_appState!.detectionSettings['intrusion']}, fire=${_appState!.detectionSettings['fire']}, weapon=${_appState!.detectionSettings['weapon']}');
+  }
+
+  void toggleDetectionSetting(String key) {
+    _appState?.toggleDetectionSetting(key);
+    updateDetectionSettings();
   }
 
   // OPTIMIZED: Frame processing - minimal work on UI thread
@@ -411,12 +436,28 @@ class DetectionProvider extends ChangeNotifier {
   }) async {
     if (_appState == null) return;
     
+    // Check if this is a camera detection (intrusion, fire, weapon)
+    final isCameraDetection = type == 'intrusion' || type == 'fire' || type == 'weapon';
+    
+    // Only apply sound and WhatsApp settings to camera detections
+    // SOS and Theft always send regardless of settings
+    final bool shouldPlaySound = 
+        type == 'sos' || type == 'theft'
+        ? true
+        : (isCameraDetection && _appState!.securitySettings.soundAlarmEnabled && !_streetModeService.isAlarmMuted);
+    
+    final bool shouldSendWhatsApp =
+        type == 'sos' || type == 'theft'
+        ? true
+        : (isCameraDetection && _appState!.securitySettings.twilioEnabled);
+    
     Uint8List? snapshot;
     if (_cameraController != null && _cameraController!.value.isInitialized && _isCameraStarted) {
       try {
         final image = await _cameraController!.takePicture();
         final bytes = await image.readAsBytes();
         snapshot = bytes;
+        print('📸 Snapshot captured for $type alert');
       } catch (e) {
         print('❌ Failed to capture snapshot: $e');
       }
@@ -428,7 +469,8 @@ class DetectionProvider extends ChangeNotifier {
       phoneNumbers: _appState!.phoneNumbers,
       snapshot: snapshot,
       audioFile: audioFile,
-      playSound: _appState!.securitySettings.soundAlarmEnabled && !_streetModeService.isAlarmMuted,
+      playSound: shouldPlaySound,
+      sendWhatsApp: shouldSendWhatsApp,
       location: location,
       address: address,
     );

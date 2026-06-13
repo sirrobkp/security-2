@@ -1,14 +1,16 @@
 class Alert {
   final String id;
-  final String type; // 'intrusion', 'fire', 'weapon'
+  final String type;
   final int confidence;
   final DateTime timestamp;
+  final String? imagePath;  // NEW: Local path to snapshot image
 
   Alert({
     required this.id,
     required this.type,
     required this.confidence,
     required this.timestamp,
+    this.imagePath,
   });
 
   factory Alert.fromJson(Map<String, dynamic> json) {
@@ -17,6 +19,7 @@ class Alert {
       type: json['type'],
       confidence: json['confidence'],
       timestamp: DateTime.parse(json['timestamp']),
+      imagePath: json['imagePath'],
     );
   }
 
@@ -26,6 +29,11 @@ class Alert {
       'type': type,
       'confidence': confidence,
       'timestamp': timestamp.toIso8601String(),
+      'imagePath': imagePath,
     };
+  }
+
+  bool get isCameraDetection {
+    return type == 'intrusion' || type == 'fire' || type == 'weapon';
   }
 }
