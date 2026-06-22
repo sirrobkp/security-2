@@ -161,7 +161,7 @@ class _CameraViewState extends State<CameraView>
                     child: _buildStatusIcons(),
                   ),
 
-                  // Threat Detection Overlay
+                  // Threat Detection Overlay - MODIFIED: Only dim overlay, no bounding box
                   if (widget.threatDetected) _buildThreatOverlay(),
                 ],
               ),
@@ -365,115 +365,11 @@ class _CameraViewState extends State<CameraView>
     );
   }
 
+  // MODIFIED: Only dim overlay - NO bounding box, NO red rectangle
   Widget _buildThreatOverlay() {
     return Positioned.fill(
-      child: Stack(
-        children: [
-          Container(
-            color: Colors.black.withOpacity(0.3),
-          ),
-          Positioned(
-            top: MediaQuery.of(context).size.height * 0.25,
-            left: MediaQuery.of(context).size.width * 0.2,
-            right: MediaQuery.of(context).size.width * 0.2,
-            bottom: MediaQuery.of(context).size.height * 0.45,
-            child: Container(
-              decoration: BoxDecoration(
-                border: Border.all(
-                  color: const Color(0xFFFF3B3B),
-                  width: 2,
-                ),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Stack(
-                children: [
-                  Positioned(
-                    top: -4,
-                    left: -4,
-                    child: Container(
-                      width: 12,
-                      height: 12,
-                      decoration: BoxDecoration(
-                        border: Border(
-                          top: BorderSide(color: const Color(0xFFFF3B3B), width: 2),
-                          left: BorderSide(color: const Color(0xFFFF3B3B), width: 2),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    top: -4,
-                    right: -4,
-                    child: Container(
-                      width: 12,
-                      height: 12,
-                      decoration: BoxDecoration(
-                        border: Border(
-                          top: BorderSide(color: const Color(0xFFFF3B3B), width: 2),
-                          right: BorderSide(color: const Color(0xFFFF3B3B), width: 2),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    bottom: -4,
-                    left: -4,
-                    child: Container(
-                      width: 12,
-                      height: 12,
-                      decoration: BoxDecoration(
-                        border: Border(
-                          bottom: BorderSide(color: const Color(0xFFFF3B3B), width: 2),
-                          left: BorderSide(color: const Color(0xFFFF3B3B), width: 2),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    bottom: -4,
-                    right: -4,
-                    child: Container(
-                      width: 12,
-                      height: 12,
-                      decoration: BoxDecoration(
-                        border: Border(
-                          bottom: BorderSide(color: const Color(0xFFFF3B3B), width: 2),
-                          right: BorderSide(color: const Color(0xFFFF3B3B), width: 2),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    top: -20,
-                    left: 0,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFF3B3B),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.warning, size: 10, color: Colors.white),
-                          SizedBox(width: 4),
-                          Text(
-                            'THREAT DETECTED',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 9,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
+      child: Container(
+        color: Colors.black.withOpacity(0.3),
       ),
     );
   }

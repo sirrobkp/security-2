@@ -78,7 +78,7 @@ class _PhoneNumberManagerState extends State<PhoneNumberManager> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Icon(
-                    _isAdding ? Icons.close : Icons.add,
+                    _isAdding ? LucideIcons.x : LucideIcons.plus,
                     color: const Color(0xFF60a5fa),
                     size: 20,
                   ),
@@ -178,7 +178,7 @@ class _PhoneNumberManagerState extends State<PhoneNumberManager> {
                 children: [
                   const SizedBox(height: 24),
                   Icon(
-                    Icons.phone,
+                    LucideIcons.phone,
                     size: 40,
                     color: Colors.white.withOpacity(0.2),
                   ),

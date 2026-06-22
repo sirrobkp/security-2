@@ -6,12 +6,15 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:securevision_flutter/widgets/subscription_guard.dart';
+import 'package:securevision_flutter/widgets/firebase_loader.dart';
+import 'package:securevision_flutter/providers/loader_provider.dart';
 import 'screens/home_screen.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/auth/signup_screen.dart';
 import 'screens/auth/forgot_password_screen.dart';
 import 'screens/profile/profile_screen.dart';
 import 'screens/subscription/subscription_screen.dart';
+import 'screens/upgrade_screen.dart';
 import 'providers/app_state.dart';
 import 'providers/detection_provider.dart';
 import 'providers/auth_provider.dart';
@@ -100,10 +103,10 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => DetectionProvider()),
         ChangeNotifierProvider(create: (_) => AuthProvider()),
         ChangeNotifierProvider(create: (_) => SubscriptionProvider()),
+        ChangeNotifierProvider(create: (_) => LoaderProvider()), // ADD THIS
       ],
       child: Consumer<DetectionProvider>(
         builder: (context, detectionProvider, child) {
-          // Initialize SOS listener IMMEDIATELY when app loads
           WidgetsBinding.instance.addPostFrameCallback((_) {
             detectionProvider.initVolumeListener();
           });
@@ -128,6 +131,7 @@ class MyApp extends StatelessWidget {
               '/signup': (context) => const SignUpScreen(),
               '/forgot-password': (context) => const ForgotPasswordScreen(),
               '/profile': (context) => const ProfileScreen(),
+              '/upgrade': (context) => const UpgradeScreen(),
             },
           );
         },
@@ -144,7 +148,7 @@ class AuthWrapper extends StatefulWidget {
 }
 
 class _AuthWrapperState extends State<AuthWrapper> {
-  bool _isInitialized = false;
+  bool _isInitializing = true;
 
   @override
   void initState() {
@@ -154,11 +158,42 @@ class _AuthWrapperState extends State<AuthWrapper> {
 
   Future<void> _initialize() async {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    final subProvider = Provider.of<SubscriptionProvider>(context, listen: false);
+    final loaderProvider = Provider.of<LoaderProvider>(context, listen: false);
+    
+    // Step 1: Loading Nixx Ai (0-25%)
+    loaderProvider.updateMessageIndex(0);
+    loaderProvider.updateProgress(0.0);
+    await Future.delayed(const Duration(milliseconds: 300));
+    loaderProvider.updateProgress(0.25);
+    
+    // Step 2: Connecting to Firebase (25-50%)
+    loaderProvider.updateMessageIndex(1);
+    await Future.delayed(const Duration(milliseconds: 200));
+    loaderProvider.updateProgress(0.50);
+    
+    // Step 3: Verifying your account (50-75%)
+    loaderProvider.updateMessageIndex(2);
     await authProvider.checkAuthState();
+    loaderProvider.updateProgress(0.75);
+    
+    // Step 4: Loading subscription (75-100%) - will continue in SubscriptionGuard
+    if (authProvider.isAuthenticated) {
+      loaderProvider.updateMessageIndex(3);
+      loaderProvider.updateProgress(0.80);
+      
+      final user = authProvider.currentUser;
+      if (user != null) {
+        await subProvider.loadSubscription(user.uid);
+      }
+    }
+    
+    loaderProvider.updateProgress(1.0);
+    loaderProvider.setComplete();
     
     if (mounted) {
       setState(() {
-        _isInitialized = true;
+        _isInitializing = false;
       });
     }
   }
@@ -166,25 +201,11 @@ class _AuthWrapperState extends State<AuthWrapper> {
   @override
   Widget build(BuildContext context) {
     final authProvider = Provider.of<AuthProvider>(context);
+    final loaderProvider = Provider.of<LoaderProvider>(context);
     
-    if (!_isInitialized || authProvider.isLoading) {
-      return const Scaffold(
-        body: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              CircularProgressIndicator(
-                color: Color(0xFF3b82f6),
-              ),
-              SizedBox(height: 16),
-              Text(
-                'Loading Nixx Ai...',
-                style: TextStyle(color: Colors.white70),
-              ),
-            ],
-          ),
-        ),
-      );
+    // Show loader during initialization OR while subscription is still loading
+    if (_isInitializing || authProvider.isLoading || !loaderProvider.isComplete) {
+      return const FirebaseLoader();
     }
     
     if (authProvider.isAuthenticated) {
@@ -197,5 +218,3 @@ class _AuthWrapperState extends State<AuthWrapper> {
     }
   }
 }
-
-

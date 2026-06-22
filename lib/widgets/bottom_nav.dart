@@ -23,18 +23,18 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
   late Animation<double> _slideAnimation;
   int _currentIndex = 0;
   
-  // Define both regular and filled icons for each item
+  // Define icons for each item
   final List<Map<String, dynamic>> _items = [
     {
       'id': 'monitor', 
-      'icon_regular': FluentIcons.home_12_regular, 
-      'icon_filled': FluentIcons.home_12_filled, 
+      'icon_regular': LucideIcons.house,
+      'icon_filled': FluentIcons.home_12_filled,
       'label': 'Monitor',
     },
     {
       'id': 'alerts', 
-      'icon_regular': FluentIcons.warning_12_regular, 
-      'icon_filled': FluentIcons.warning_12_filled, 
+      'icon_regular': LucideIcons.bell, 
+      'icon_filled': FluentIcons.alert_12_filled, 
       'label': 'Alerts',
     },
     {
@@ -44,10 +44,10 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
       'label': 'Settings',
     },
     {
-      'id': 'chat', 
-      'icon_regular': FluentIcons.person_12_regular, 
-      'icon_filled': FluentIcons.person_12_filled, 
-      'label': 'Profile',
+      'id': 'upgrade', 
+      'icon_regular': FluentIcons.crown_16_regular,
+      'icon_filled': FluentIcons.crown_16_filled,
+      'label': 'Upgrade',
     },
   ];
 
@@ -149,74 +149,69 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
                           widget.onTabChange(item['id'] as String);
                         }
                       },
-                      child: Container(
-                        height: 70,
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        child: Center(
-                          child: Stack(
-                            clipBehavior: Clip.none,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        alignment: Alignment.center,
+                        children: [
+                          Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  // Icon - Filled when active, regular when inactive
-                                  Icon(
-                                    isActive 
-                                        ? item['icon_filled'] as IconData
-                                        : item['icon_regular'] as IconData,
-                                    color: isActive
-                                        ? const Color(0xFF60a5fa)
-                                        : Colors.white.withOpacity(0.5),
-                                    size: 24,
-                                  ),
-                                  const SizedBox(height: 2),
-                                  // Label
-                                  Text(
-                                    item['label'] as String,
-                                    style: TextStyle(
-                                      color: isActive
-                                          ? const Color(0xFF60a5fa)
-                                          : Colors.white.withOpacity(0.7),
-                                      fontSize: 11,
-                                      fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
-                                    ),
-                                  ),
-                                ],
+                              // Icon - Filled when active, regular when inactive
+                              Icon(
+                                isActive 
+                                    ? item['icon_filled'] as IconData
+                                    : item['icon_regular'] as IconData,
+                                color: isActive
+                                    ? const Color(0xFF60a5fa)
+                                    : Colors.white.withOpacity(0.5),
+                                size: 24,
                               ),
-                              // Badge for Alerts - positioned at top-right of the icon
-                              if (showBadge)
-                                Positioned(
-                                  top: -8,
-                                  right: -12,
-                                  child: Container(
-                                    padding: const EdgeInsets.all(4),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFef4444),
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: const Color(0xFF0a0e1a),
-                                        width: 1.5,
-                                      ),
-                                    ),
-                                    constraints: const BoxConstraints(
-                                      minWidth: 18,
-                                      minHeight: 18,
-                                    ),
-                                    child: Center(
-                                      child: Text(
-                                        alertCount > 99 ? '99+' : alertCount.toString(),
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 9,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
+                              const SizedBox(height: 2),
+                              // Label
+                              Text(
+                                item['label'] as String,
+                                style: TextStyle(
+                                  color: isActive
+                                      ? const Color(0xFF60a5fa)
+                                      : Colors.white.withOpacity(0.7),
+                                  fontSize: 11,
+                                  fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
+                                ),
+                              ),
+                            ],
+                          ),
+                          // Badge for Alerts - OVERLAPS the top-right corner of the icon
+                          if (showBadge)
+                            Positioned(
+                              top: 2,
+                              right: 22,
+                              child: Container(
+                                padding: const EdgeInsets.all(4),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFef4444),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: const Color(0xFF0a0e1a),
+                                    width: 1.5,
+                                  ),
+                                ),
+                                constraints: const BoxConstraints(
+                                  minWidth: 18,
+                                  minHeight: 18,
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    alertCount > 99 ? '99+' : alertCount.toString(),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.bold,
                                     ),
                                   ),
                                 ),
-                            ],
-                          ),
-                        ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   );

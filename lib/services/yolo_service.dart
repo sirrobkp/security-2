@@ -53,6 +53,7 @@ class YoloService {
       // Decode image
       img.Image? image = img.decodeImage(imageBytes);
       if (image == null) {
+        print('❌ YOLO: Failed to decode image');
         return [];
       }
 
@@ -68,11 +69,15 @@ class YoloService {
 
       // Get output shape
       var outputShape = _interpreter!.getOutputTensor(0).shape;
+      print('🔍 YOLO: Output shape: $outputShape');
       
       List<Map<String, dynamic>> detections = [];
       
       // Handle YOLOv8 format [1, 84, 8400]
       if (outputShape.length >= 3 && outputShape[1] == 84) {
+        print('📊 Detected YOLOv8 output format [${outputShape[1]}, ${outputShape[2]}]');
+        
+        // Create output with correct shape
         var output = List.filled(outputShape[1] * outputShape[2], 0.0);
         var outputReshaped = List.generate(
           outputShape[1],
@@ -91,6 +96,8 @@ class YoloService {
       }
       // Handle YOLOv5 format [1, 25200, 85]
       else if (outputShape.length >= 3 && outputShape[2] == 85) {
+        print('📊 Detected YOLOv5 output format [${outputShape[1]}, ${outputShape[2]}]');
+        
         var output = List.filled(outputShape[1] * outputShape[2], 0.0);
         var outputReshaped = List.generate(
           outputShape[1],
@@ -107,9 +114,34 @@ class YoloService {
         
         detections = _processYoloV5Output(outputReshaped);
       }
+      else {
+        print('⚠️ Unknown output format, trying fallback...');
+        // Try generic approach
+        var output = List.filled(outputShape.reduce((a, b) => a * b), 0.0);
+        _interpreter!.run(input, output);
+        // Reshape for processing
+        if (outputShape.length == 3) {
+          var reshaped = List.generate(
+            outputShape[1],
+            (i) => List.generate(
+              outputShape[2],
+              (j) => output[i * outputShape[2] + j],
+            ),
+          );
+          if (outputShape[2] == 85) {
+            detections = _processYoloV5Output(reshaped);
+          } else {
+            detections = _parseGenericOutput(reshaped);
+          }
+        }
+      }
       
       // Apply NMS
       detections = _applyNMS(detections);
+      
+      if (detections.isNotEmpty) {
+        print('🎯 YOLO: ${detections.length} detections found');
+      }
       
       return detections;
       
@@ -117,6 +149,32 @@ class YoloService {
       print('❌ YOLO detection error: $e');
       return [];
     }
+  }
+  
+  // Generic fallback parser
+  List<Map<String, dynamic>> _parseGenericOutput(List<List<double>> output) {
+    List<Map<String, dynamic>> detections = [];
+    
+    for (var detection in output) {
+      if (detection.length < 5) continue;
+      double confidence = detection[4];
+      if (confidence < CONFIDENCE_THRESHOLD) continue;
+      if (detection.length > 5) {
+        List<double> classScores = detection.sublist(5);
+        double maxScore = classScores.reduce((a, b) => a > b ? a : b);
+        int classId = classScores.indexOf(maxScore);
+        if (maxScore > CONFIDENCE_THRESHOLD && classId < _labels!.length) {
+          detections.add({
+            'bbox': [detection[0], detection[1], detection[2], detection[3]],
+            'confidence': maxScore,
+            'class': classId,
+            'label': _labels![classId],
+          });
+        }
+      }
+    }
+    
+    return detections;
   }
   
   List<Map<String, dynamic>> _processYoloV8Output(List<List<double>> output) {

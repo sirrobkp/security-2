@@ -126,16 +126,16 @@ class _SettingsTabState extends State<SettingsTab> {
                 child: Column(
                   children: [
                     _buildModeCard(
-                      title: '🏠 Home Mode',
-                      description: 'Motion-activated YOLO detection for persons, fire, and weapons. Saves battery by only running detection when motion is detected.',
+                      title: 'Home Mode',
+                      description: 'Motion-activated detection for persons, fire, and weapons.',
                       isSelected: appState.isHomeMode,
                       onTap: () => appState.setHomeMode(true),
                       colors: const [Color(0xFF3b82f6), Color(0xFF2563eb)],
                     ),
                     const SizedBox(height: 12),
                     _buildModeCard(
-                      title: '🚶 Street Mode',
-                      description: 'Full sensor monitoring: accelerometer for panic, pocket detection, and SOS alert via volume buttons.',
+                      title: 'Street Mode',
+                      description: 'Full sensor monitoring: pocket detection, and SOS alert via volume buttons.',
                       isSelected: appState.isStreetMode,
                       onTap: () => appState.setStreetMode(true),
                       colors: const [Color(0xFFf97316), Color(0xFFea580c)],
@@ -148,7 +148,7 @@ class _SettingsTabState extends State<SettingsTab> {
               // Home Mode Settings
               if (appState.isHomeMode) ...[
                 _buildSection(
-                  icon: Icons.motion_photos_on,
+                  icon: LucideIcons.shieldAlert,
                   iconColor: const Color(0xFF22c55e),
                   title: 'Home Mode Settings',
                   child: Column(
@@ -184,7 +184,7 @@ class _SettingsTabState extends State<SettingsTab> {
               // Street Mode Settings - Info cards instead of toggles
               if (appState.isStreetMode) ...[
                 _buildSection(
-                  icon: Icons.sensors,
+                  icon: LucideIcons.radar,
                   iconColor: const Color(0xFFf97316),
                   title: 'Street Mode Settings',
                   child: Column(
@@ -215,7 +215,7 @@ class _SettingsTabState extends State<SettingsTab> {
                       const SizedBox(height: 16),
                       // Pocket Detection Info Card
                       _buildInfoCard(
-                        icon: Icons.smartphone,
+                        icon: LucideIcons.shieldAlert,
                         iconColor: const Color(0xFF22c55e),
                         title: 'Pocket Detection',
                         description: 'Automatically detects when your phone is in your pocket and adjusts alarm behavior to prevent false alarms.',
@@ -299,17 +299,17 @@ class _SettingsTabState extends State<SettingsTab> {
                         appState.setVideoSource('rtsp');
                       },
                     ),
-                    const SizedBox(height: 12),
-                    _buildSourceCard(
-                      title: 'Upload Video',
-                      description: 'Test detection with recorded video file',
-                      icon: Icons.upload_file,
-                      isSelected: _videoSource == 'upload',
-                      onTap: () {
-                        setState(() => _videoSource = 'upload');
-                        appState.setVideoSource('upload');
-                      },
-                    ),
+                    // const SizedBox(height: 12),
+                    // _buildSourceCard(
+                    //   title: 'Upload Video',
+                    //   description: 'Test detection with recorded video file',
+                    //   icon: Icons.upload_file,
+                    //   isSelected: _videoSource == 'upload',
+                    //   onTap: () {
+                    //     setState(() => _videoSource = 'upload');
+                    //     appState.setVideoSource('upload');
+                    //   },
+                    // ),
                     
                     // RTSP Settings
                     if (_videoSource == 'rtsp') ...[

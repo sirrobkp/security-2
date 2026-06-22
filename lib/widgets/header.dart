@@ -40,13 +40,6 @@ class Header extends StatelessWidget {
                     colors: [Color(0xFF3b82f6), Color(0xFF0a0e1a).withOpacity(0.8)],
                   ),
                   borderRadius: BorderRadius.circular(16),
-                  // boxShadow: [
-                  //   BoxShadow(
-                  //     color: const Color(0xFF3b82f6).withOpacity(0.25),
-                  //     blurRadius: 10,
-                  //     offset: const Offset(0, 4),
-                  //   ),
-                  // ],
                 ),
                 child: SvgPicture.asset(
                   'assets/icons/logo.svg',
@@ -69,25 +62,38 @@ class Header extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Nixx',
+                    'SecureVision',
                     style: TextStyle(
                       color: Colors.white,
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
+                  const SizedBox(height: 2),
                   Row(
                     children: [
-                      Icon(
-                        isConnected ? Icons.wifi : Icons.wifi_off,
-                        color: isConnected
-                            ? const Color(0xFF4ade80)
-                            : const Color(0xFFf87171),
-                        size: 12,
+                      // LED Indicator (Glowing)
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 500),
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: isConnected ? const Color(0xFF4ade80) : const Color(0xFFf87171),
+                          boxShadow: [
+                            BoxShadow(
+                              color: isConnected 
+                                  ? const Color(0xFF4ade80).withOpacity(0.6)
+                                  : const Color(0xFFf87171).withOpacity(0.6),
+                              blurRadius: 6,
+                              spreadRadius: 1,
+                            ),
+                          ],
+                        ),
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        isConnected ? 'online' : 'offline',
+                        isConnected ? 'Connected' : 'Disconnected',
                         style: TextStyle(
                           color: isConnected
                               ? const Color(0xFF4ade80)
@@ -103,11 +109,11 @@ class Header extends StatelessWidget {
             ],
           ),
           
-          // Right side - User Avatar and Menu Button
+          // Right side - User Avatar
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // User Avatar (always show something, never crash)
+              // User Avatar
               GestureDetector(
                 onTap: onMenuClick,
                 child: Container(
@@ -124,32 +130,10 @@ class Header extends StatelessWidget {
                     ),
                   ),
                   child: Center(
-                    child: _buildAvatarContent(), // Fixed method
+                    child: _buildAvatarContent(),
                   ),
                 ),
               ),
-              // const SizedBox(width: 8),
-              
-              // Menu Button (hamburger)
-              // Material(
-              //   color: Colors.transparent,
-              //   child: InkWell(
-              //     onTap: onMenuClick,
-              //     borderRadius: BorderRadius.circular(12),
-              //     child: Container(
-              //       padding: const EdgeInsets.all(8),
-              //       decoration: BoxDecoration(
-              //         color: Colors.white.withOpacity(0.1),
-              //         borderRadius: BorderRadius.circular(12),
-              //       ),
-              //       child: const Icon(
-              //         Icons.menu,
-              //         color: Colors.white,
-              //         size: 20,
-              //       ),
-              //     ),
-              //   ),
-              // ),
             ],
           ),
         ],
@@ -157,7 +141,6 @@ class Header extends StatelessWidget {
     );
   }
 
-  // Fixed method with null safety - NO INDEX OUT OF RANGE ERRORS
   Widget _buildAvatarContent() {
     // If no user, show default avatar
     if (user == null) {
@@ -180,25 +163,22 @@ class Header extends StatelessWidget {
           height: 36,
           fit: BoxFit.cover,
           errorBuilder: (context, error, stackTrace) {
-            // If image fails, show initial with SAFE access
             return _buildInitialAvatar();
           },
         ),
       );
     }
 
-    // No photo, show initial with SAFE access
+    // No photo, show initial
     return _buildInitialAvatar();
   }
 
-  // Helper method to safely get initial letter
   Widget _buildInitialAvatar() {
-    String initial = 'U'; // Default
+    String initial = 'U';
     
     if (user != null && 
         user!.displayName != null && 
         user!.displayName!.isNotEmpty) {
-      // SAFELY get first character - check if string is not empty
       initial = user!.displayName![0].toUpperCase();
     }
     

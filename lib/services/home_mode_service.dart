@@ -24,9 +24,9 @@ class HomeModeService {
   DateTime _lastYoloRunTime = DateTime.now();
   static const int YOLO_COOLDOWN_SECONDS = 2;
   
-  // Frame throttling
+  // Frame throttling - MOTION DETECTION RUNS 3-4 TIMES PER SECOND
   int _frameCounter = 0;
-  static const int PROCESS_EVERY_N_FRAMES = 2;
+  static const int PROCESS_EVERY_N_FRAMES = 3; // Process every 3rd frame (~10fps -> 3.3 times/sec)
   
   // Callbacks
   Function(bool hasMotion)? onMotionDetected;
@@ -36,7 +36,7 @@ class HomeModeService {
   bool get isMotionDetected => _isMotionDetected;
   bool get isYoloReady => _isYoloInitialized;
   
-  // NEW: Methods to update detection settings
+  // Methods to update detection settings
   void setIntrusionDetectionEnabled(bool enabled) {
     _intrusionDetectionEnabled = enabled;
     print('👤 Person detection ${enabled ? "ENABLED" : "DISABLED"}');
@@ -56,7 +56,7 @@ class HomeModeService {
     try {
       await _yoloService.loadModel();
       _isYoloInitialized = true;
-      print('✅ Home Mode Service initialized');
+      print('✅ Home Mode Service initialized - Motion detection: ~3-4 FPS');
     } catch (e) {
       print('❌ Failed to initialize Home Mode: $e');
       _isYoloInitialized = false;
@@ -67,6 +67,7 @@ class HomeModeService {
     _motionThreshold = threshold;
   }
   
+  // MOTION DETECTION - Runs at ~3-4 times per second (every 3rd frame)
   bool detectMotion(CameraImage cameraImage) {
     _frameCounter++;
     if (_frameCounter % PROCESS_EVERY_N_FRAMES != 0) {
@@ -87,6 +88,7 @@ class HomeModeService {
       
       final hasMotion = motionPercentage > _motionThreshold;
       
+      // Only trigger YOLO when motion goes from false to true (start of motion)
       if (hasMotion && !_isMotionDetected) {
         print('🎥 Motion detected: ${motionPercentage.toStringAsFixed(1)}%');
         _captureAndProcessImage(cameraImage);
@@ -105,6 +107,7 @@ class HomeModeService {
     }
   }
   
+  // YOLO - Runs only when motion is detected, with 2 second cooldown
   Future<void> _captureAndProcessImage(CameraImage cameraImage) async {
     final now = DateTime.now();
     if (now.difference(_lastYoloRunTime).inSeconds < YOLO_COOLDOWN_SECONDS) return;

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:securevision_flutter/screens/upgrade_screen.dart';
 import '../providers/app_state.dart';
 import '../providers/detection_provider.dart';
 import '../providers/auth_provider.dart';
@@ -110,8 +111,11 @@ class _HomeScreenState extends State<HomeScreen> {
         return const AlertsTab();
       case 'settings':
         return const SettingsTab();
-      case 'chat':  
-        return const ProfileScreen();
+      case 'upgrade':  
+        return SubscriptionGuard(
+          requiresSubscription: false,
+          child: const UpgradeScreen(), // You'll need to create this or reuse the plan selection
+        );
       default:
         return const MonitorTab();
     }

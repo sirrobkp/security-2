@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/subscription_provider.dart';
+import '../providers/loader_provider.dart';
 import '../models/subscription_model.dart';
+import 'firebase_loader.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class SubscriptionGuard extends StatefulWidget {
   final Widget child;
@@ -32,6 +35,7 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
   Future<void> _loadSubscription() async {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     final subProvider = Provider.of<SubscriptionProvider>(context, listen: false);
+    final loaderProvider = Provider.of<LoaderProvider>(context, listen: false);
     
     if (!authProvider.isAuthenticated) {
       setState(() {
@@ -42,7 +46,15 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
     }
 
     try {
+      // Continue loader from where AuthWrapper left off
+      loaderProvider.updateMessageIndex(3); // "Loading subscription…"
+      loaderProvider.updateProgress(0.85);
+      
       await subProvider.loadSubscription(authProvider.currentUser!.uid);
+      
+      loaderProvider.updateProgress(1.0);
+      loaderProvider.setComplete();
+      
       setState(() {
         _isLoading = false;
         _hasError = false;
@@ -67,24 +79,9 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
 
   @override
   Widget build(BuildContext context) {
+    // Show loader if still loading - uses the SAME loader UI
     if (_isLoading) {
-      return const Scaffold(
-        body: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              CircularProgressIndicator(
-                color: Color(0xFF3b82f6),
-              ),
-              SizedBox(height: 16),
-              Text(
-                'Loading your subscription...',
-                style: TextStyle(color: Colors.white70),
-              ),
-            ],
-          ),
-        ),
-      );
+      return const FirebaseLoader();
     }
 
     if (_hasError) {
@@ -180,17 +177,14 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
 
     return Consumer2<AuthProvider, SubscriptionProvider>(
       builder: (context, authProvider, subProvider, _) {
-        // If user not authenticated, show auth required
         if (!authProvider.isAuthenticated) {
           return _buildAuthRequired(context);
         }
 
-        // If subscription required but not active, show plan selection
         if (widget.requiresSubscription && !subProvider.hasActiveSubscription) {
           return _buildPlanSelection(context, authProvider, subProvider);
         }
 
-        // All good, show the protected content
         return widget.child;
       },
     );
@@ -289,6 +283,7 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
     );
   }
 
+  // PLAN SELECTION - Free vs Paid
   Widget _buildPlanSelection(
     BuildContext context,
     AuthProvider authProvider,
@@ -341,7 +336,7 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
                           ),
                           SizedBox(height: 4),
                           Text(
-                            'Select a subscription to continue',
+                            'Start with the Free plan or upgrade to Premium',
                             style: TextStyle(
                               color: Colors.white70,
                               fontSize: 14,
@@ -360,37 +355,48 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
                   padding: const EdgeInsets.all(20),
                   child: Column(
                     children: [
-                      _buildPlanCard(
-                        title: 'Basic',
-                        price: '10,000',
+                      // FREE PLAN
+                      _buildNewPlanCard(
+                        title: 'Free',
+                        price: '0',
+                        subtitle: 'Forever free',
                         cameraCount: 1,
                         features: const [
-                          '1 IP camera support',
+                          '1 Camera support',
                           'Motion-activated detection',
                           'Street mode sensors',
-                          'WhatsApp alerts',
+                          'Basic security features',
                         ],
-                        color: const Color(0xFF3b82f6),
-                        onSelect: () => _handleSubscription(
+                        color: const Color(0xFF00D4FF),
+                        icon: LucideIcons.shield,
+                        isPopular: false,
+                        isFree: true,
+                        onSelect: () => _handleFreePlan(
                           context,
                           authProvider,
                           subProvider,
-                          SubscriptionTier.basic,
                         ),
                       ),
                       const SizedBox(height: 16),
-                      _buildPlanCard(
-                        title: 'Pro',
-                        price: '50,000',
+
+                      // PAID PLAN
+                      _buildNewPlanCard(
+                        title: 'Premium',
+                        price: '3,000',
+                        subtitle: 'per month',
                         cameraCount: 4,
                         features: const [
-                          '4 IP cameras',
+                          '4 Camera support',
+                          'WhatsApp alerts',
+                          'AI threat detection',
+                          '30-day alert history',
                           'Multi-camera motion detection',
-                          'All basic features',
                           'Priority support',
                         ],
-                        color: const Color(0xFFa855f7),
+                        color: const Color(0xFF7C3AED),
+                        icon: LucideIcons.zap,
                         isPopular: true,
+                        isFree: false,
                         onSelect: () => _handleSubscription(
                           context,
                           authProvider,
@@ -399,22 +405,39 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
                         ),
                       ),
                       const SizedBox(height: 16),
-                      _buildPlanCard(
-                        title: 'Enterprise',
-                        price: '100,000',
-                        cameraCount: 8,
-                        features: const [
-                          '8 IP cameras',
-                          'Advanced analytics',
-                          'All pro features',
-                          '24/7 support',
-                        ],
-                        color: const Color(0xFFf97316),
-                        onSelect: () => _handleSubscription(
-                          context,
-                          authProvider,
-                          subProvider,
-                          SubscriptionTier.enterprise,
+
+                      // Feature comparison note
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.04),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: Colors.white.withOpacity(0.08),
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  LucideIcons.info,
+                                  size: 16,
+                                  color: Colors.white.withOpacity(0.4),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'WhatsApp alerts are only available on the Premium plan.',
+                                    style: TextStyle(
+                                      color: Colors.white.withOpacity(0.4),
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -428,169 +451,290 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
     );
   }
 
-  Widget _buildPlanCard({
+  Widget _buildNewPlanCard({
     required String title,
     required String price,
+    String subtitle = '',
     required int cameraCount,
     required List<String> features,
     required Color color,
+    required IconData icon,
     required VoidCallback onSelect,
     bool isPopular = false,
+    bool isFree = false,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: isPopular
-              ? [color, color.withOpacity(0.8)]
-              : [const Color(0xFF1f2937), const Color(0xFF111827)],
-        ),
-        borderRadius: BorderRadius.circular(24),
-        border: isPopular
-            ? Border.all(color: color, width: 2)
-            : Border.all(color: Colors.white.withOpacity(0.1)),
-      ),
-      child: Stack(
-        children: [
-          if (isPopular)
-            Positioned(
-              top: 12,
-              right: 12,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  'RECOMMENDED',
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      price,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 32,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    const Padding(
-                      padding: EdgeInsets.only(bottom: 6),
-                      child: Text(
-                        'TZS/month',
-                        style: TextStyle(
-                          color: Colors.white70,
-                          fontSize: 14,
-                        ),
-                      ),
-                    ),
+    return GestureDetector(
+      onTap: onSelect,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(20),
+          gradient: isPopular
+              ? LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    color.withOpacity(0.15),
+                    Colors.white.withOpacity(0.02),
                   ],
+                )
+              : null,
+          color: isPopular ? null : Colors.white.withOpacity(0.04),
+          border: Border.all(
+            color: isPopular ? color : Colors.white.withOpacity(0.08),
+            width: isPopular ? 1.5 : 1,
+          ),
+          boxShadow: isPopular
+              ? [
+                  BoxShadow(
+                    color: color.withOpacity(0.2),
+                    blurRadius: 24,
+                    spreadRadius: 0,
+                  ),
+                ]
+              : [],
+        ),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                // Icon box
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: color.withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: color.withOpacity(0.3),
+                    ),
+                  ),
+                  child: Icon(
+                    icon,
+                    size: 20,
+                    color: color,
+                  ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            title,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          if (isPopular) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: color,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Text(
+                                'POPULAR',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                            ),
+                          ],
+                          if (isFree) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF22c55e).withOpacity(0.2),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Text(
+                                'FREE',
+                                style: TextStyle(
+                                  color: Color(0xFF4ade80),
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      Row(
+                        children: [
+                          Text(
+                            'TZS $price',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          if (subtitle.isNotEmpty) ...[
+                            const SizedBox(width: 4),
+                            Text(
+                              subtitle,
+                              style: TextStyle(
+                                color: Colors.white.withOpacity(0.4),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                // Camera count badge
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
+                    horizontal: 10,
+                    vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: color.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(20),
+                    color: color.withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(12),
                   ),
-                  child: Text(
-                    '$cameraCount camera${cameraCount > 1 ? 's' : ''}',
-                    style: TextStyle(
-                      color: color,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                ...features.map((feature) => Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
                   child: Row(
                     children: [
                       Icon(
-                        Icons.check_circle,
+                        LucideIcons.video,
+                        size: 12,
                         color: color,
-                        size: 20,
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          feature,
-                          style: TextStyle(
-                            color: isPopular
-                                ? Colors.white
-                                : Colors.white.withOpacity(0.9),
-                          ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '$cameraCount',
+                        style: TextStyle(
+                          color: color,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ],
                   ),
-                )),
-                const SizedBox(height: 20),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: onSelect,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: isPopular ? Colors.white : color,
-                      foregroundColor: isPopular ? color : Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                    child: Text(
-                      isPopular ? 'Choose Pro' : 'Select Plan',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
-                      ),
-                    ),
-                  ),
                 ),
               ],
             ),
-          ),
-        ],
+            const SizedBox(height: 12),
+            // Features
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: features.map((feature) {
+                final isWhatsApp = feature.contains('WhatsApp');
+                return Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isWhatsApp && isFree
+                        ? Colors.white.withOpacity(0.04)
+                        : Colors.white.withOpacity(0.04),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        isWhatsApp && isFree
+                            ? LucideIcons.x
+                            : LucideIcons.check,
+                        size: 10,
+                        color: isWhatsApp && isFree
+                            ? Colors.white.withOpacity(0.3)
+                            : color,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        feature,
+                        style: TextStyle(
+                          color: isWhatsApp && isFree
+                              ? Colors.white.withOpacity(0.3)
+                              : Colors.white.withOpacity(0.7),
+                          fontSize: 11,
+                          decoration: isWhatsApp && isFree
+                              ? TextDecoration.lineThrough
+                              : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
+            // Select button
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              decoration: BoxDecoration(
+                gradient: isPopular
+                    ? LinearGradient(
+                        colors: [color, color.withOpacity(0.7)],
+                      )
+                    : isFree
+                        ? LinearGradient(
+                            colors: [
+                              const Color(0xFF22c55e),
+                              const Color(0xFF16a34a),
+                            ],
+                          )
+                        : LinearGradient(
+                            colors: [
+                              Colors.white.withOpacity(0.1),
+                              Colors.white.withOpacity(0.05),
+                            ],
+                          ),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Center(
+                child: Text(
+                  isFree
+                      ? 'Get Started Free'
+                      : isPopular
+                          ? 'Upgrade to Premium'
+                          : 'Select Plan',
+                  style: TextStyle(
+                    color: isFree || isPopular
+                        ? Colors.white
+                        : Colors.white.withOpacity(0.6),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Future<void> _handleSubscription(
+  Future<void> _handleFreePlan(
     BuildContext context,
     AuthProvider authProvider,
     SubscriptionProvider subProvider,
-    SubscriptionTier tier,
   ) async {
-    // Show loading
     if (!context.mounted) return;
     
     showDialog(
@@ -603,18 +747,69 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
       ),
     );
 
-    // Process payment
+    final success = await subProvider.processPayment(
+      authProvider: authProvider,
+      tier: SubscriptionTier.free,
+      paymentMethod: 'free',
+    );
+
+    if (context.mounted) Navigator.pop(context);
+
+    if (success && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Free plan activated!'),
+          backgroundColor: Color(0xFF22c55e),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+        ),
+      );
+      
+      await Future.delayed(const Duration(seconds: 1));
+      
+      if (context.mounted) {
+        await subProvider.loadSubscription(authProvider.currentUser!.uid);
+        setState(() {});
+      }
+      
+    } else if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(subProvider.errorMessage ?? 'Failed to activate free plan'),
+          backgroundColor: const Color(0xFFef4444),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _handleSubscription(
+    BuildContext context,
+    AuthProvider authProvider,
+    SubscriptionProvider subProvider,
+    SubscriptionTier tier,
+  ) async {
+    if (!context.mounted) return;
+    
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => const Center(
+        child: CircularProgressIndicator(
+          color: Color(0xFF3b82f6),
+        ),
+      ),
+    );
+
     final success = await subProvider.processPayment(
       authProvider: authProvider,
       tier: tier,
       paymentMethod: 'simulation',
     );
 
-    // Close loading
     if (context.mounted) Navigator.pop(context);
 
     if (success && context.mounted) {
-      // Show success
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('${tier.toString().split('.').last} subscription activated!'),
@@ -624,19 +819,14 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
         ),
       );
       
-      // Wait a moment then reload subscription
       await Future.delayed(const Duration(seconds: 1));
       
       if (context.mounted) {
-        // Reload subscription
         await subProvider.loadSubscription(authProvider.currentUser!.uid);
-        
-        // Force rebuild
         setState(() {});
       }
       
     } else if (context.mounted) {
-      // Show error
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(subProvider.errorMessage ?? 'Payment failed'),
