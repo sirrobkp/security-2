@@ -24,15 +24,30 @@ workflows:
           cd ..
       - name: Build iOS
         script: |
-          # Patch all copies of basic_seq.h across gRPC dependencies right before compiling
-          echo "Patching gRPC C++ template syntax errors..."
-          find ios/Pods -name "basic_seq.h" 2>/dev/null | while read -r TARGET_FILE; do
-            if [ -f "$TARGET_FILE" ]; then
-              sed -i '' 's/Traits::template CallSeqFactory(/Traits::template CallSeqFactory<>(/' "$TARGET_FILE"
-            fi
-          done
+          # DYNAMIC COPIER WATCHER: Runs concurrently to fix file imports as they assemble in memory
+          (
+            echo "Starting bulletproof background file-modification monitor..."
+            for i in {1..45}; do
+              # 1. Keep the working C++ template patch alive for gRPC
+              find ios/Pods -name "basic_seq.h" 2>/dev/null | while read -r TARGET_FILE; do
+                if grep -q 'Traits::template CallSeqFactory(' "$TARGET_FILE"; then
+                  sed -i '' 's/Traits::template CallSeqFactory(/Traits::template CallSeqFactory<>(/' "$TARGET_FILE"
+                  echo "Patched gRPC template in workspace: $TARGET_FILE"
+                fi
+              done
 
-          # Fire the build
+              # 2. Hard-patch the App Check header everywhere (both cache and output build workspace)
+              find /Users/builder/.pub-cache ios/Pods -name "FLTAppCheckProvider.h" 2>/dev/null | while read -r HEADER_FILE; do
+                if grep -q '#import "Firebase.h"' "$HEADER_FILE"; then
+                  sed -i '' 's/#import "Firebase.h"/@import Firebase;/' "$HEADER_FILE"
+                  echo "Successfully caught and patched header file module: $HEADER_FILE"
+                fi
+              done
+              sleep 1
+            done
+          ) &
+
+          # Execute the build pipeline immediately
           flutter build ios --release --no-codesign
       - name: Create IPA
         script: |
