@@ -15,7 +15,6 @@ class YoloService {
       print('🔍 YOLO: Loading model from assets/models/person_detection.tflite');
       _interpreter = await Interpreter.fromAsset('assets/models/person_detection.tflite');
       
-      // Load labels (COCO dataset + custom threats)
       _labels = [
         'person', 'bicycle', 'car', 'motorcycle', 'airplane', 'bus', 'train', 'truck',
         'boat', 'traffic light', 'fire hydrant', 'stop sign', 'parking meter', 'bench',
@@ -50,93 +49,45 @@ class YoloService {
     }
 
     try {
-      // Decode image
       img.Image? image = img.decodeImage(imageBytes);
       if (image == null) {
         print('❌ YOLO: Failed to decode image');
         return [];
       }
 
-      // Resize to model input size
       img.Image resizedImage = img.copyResize(
         image,
         width: INPUT_SIZE,
         height: INPUT_SIZE,
       );
 
-      // Prepare input tensor
       var input = _imageToByteListFloat32(resizedImage);
-
-      // Get output shape
       var outputShape = _interpreter!.getOutputTensor(0).shape;
       print('🔍 YOLO: Output shape: $outputShape');
       
       List<Map<String, dynamic>> detections = [];
       
-      // Handle YOLOv8 format [1, 84, 8400]
-      if (outputShape.length >= 3 && outputShape[1] == 84) {
-        print('📊 Detected YOLOv8 output format [${outputShape[1]}, ${outputShape[2]}]');
-        
-        // Create output with correct shape
-        var output = List.filled(outputShape[1] * outputShape[2], 0.0);
-        var outputReshaped = List.generate(
-          outputShape[1],
-          (i) => List.filled(outputShape[2], 0.0),
-        );
-        
-        _interpreter!.run(input, output);
-        
-        for (int i = 0; i < outputShape[1]; i++) {
-          for (int j = 0; j < outputShape[2]; j++) {
-            outputReshaped[i][j] = output[i * outputShape[2] + j];
-          }
-        }
-        
-        detections = _processYoloV8Output(outputReshaped);
-      }
-      // Handle YOLOv5 format [1, 25200, 85]
-      else if (outputShape.length >= 3 && outputShape[2] == 85) {
-        print('📊 Detected YOLOv5 output format [${outputShape[1]}, ${outputShape[2]}]');
-        
-        var output = List.filled(outputShape[1] * outputShape[2], 0.0);
-        var outputReshaped = List.generate(
-          outputShape[1],
-          (i) => List.filled(outputShape[2], 0.0),
-        );
-        
-        _interpreter!.run(input, output);
-        
-        for (int i = 0; i < outputShape[1]; i++) {
-          for (int j = 0; j < outputShape[2]; j++) {
-            outputReshaped[i][j] = output[i * outputShape[2] + j];
-          }
-        }
-        
-        detections = _processYoloV5Output(outputReshaped);
-      }
-      else {
-        print('⚠️ Unknown output format, trying fallback...');
-        // Try generic approach
-        var output = List.filled(outputShape.reduce((a, b) => a * b), 0.0);
-        _interpreter!.run(input, output);
-        // Reshape for processing
-        if (outputShape.length == 3) {
-          var reshaped = List.generate(
-            outputShape[1],
-            (i) => List.generate(
-              outputShape[2],
-              (j) => output[i * outputShape[2] + j],
-            ),
-          );
-          if (outputShape[2] == 85) {
-            detections = _processYoloV5Output(reshaped);
-          } else {
-            detections = _parseGenericOutput(reshaped);
-          }
-        }
-      }
+      // FIX: Create output with the EXACT shape [1, 84, 8400]
+      var output = List.generate(
+        outputShape[0], // 1
+        (i) => List.generate(
+          outputShape[1], // 84
+          (j) => List.filled(outputShape[2], 0.0), // 8400
+        ),
+      );
       
-      // Apply NMS
+      // Run inference with properly shaped output
+      _interpreter!.run(input, output);
+      
+      // Now output has shape [1, 84, 8400]
+      // Extract the first batch [84, 8400] for processing
+      var outputData = output[0]; // [84, 8400]
+      
+      print('📊 Output shape after inference: ${outputData.length} x ${outputData[0].length}');
+      
+      // Process YOLOv8 output
+      detections = _processYoloV8Output(outputData);
+      
       detections = _applyNMS(detections);
       
       if (detections.isNotEmpty) {
@@ -151,43 +102,19 @@ class YoloService {
     }
   }
   
-  // Generic fallback parser
-  List<Map<String, dynamic>> _parseGenericOutput(List<List<double>> output) {
-    List<Map<String, dynamic>> detections = [];
-    
-    for (var detection in output) {
-      if (detection.length < 5) continue;
-      double confidence = detection[4];
-      if (confidence < CONFIDENCE_THRESHOLD) continue;
-      if (detection.length > 5) {
-        List<double> classScores = detection.sublist(5);
-        double maxScore = classScores.reduce((a, b) => a > b ? a : b);
-        int classId = classScores.indexOf(maxScore);
-        if (maxScore > CONFIDENCE_THRESHOLD && classId < _labels!.length) {
-          detections.add({
-            'bbox': [detection[0], detection[1], detection[2], detection[3]],
-            'confidence': maxScore,
-            'class': classId,
-            'label': _labels![classId],
-          });
-        }
-      }
-    }
-    
-    return detections;
-  }
-  
   List<Map<String, dynamic>> _processYoloV8Output(List<List<double>> output) {
     List<Map<String, dynamic>> detections = [];
     
     if (output.isEmpty || output[0].isEmpty) return detections;
     
     int numDetections = output[0].length;
+    print('📊 Processing YOLOv8: $numDetections detections');
     
     for (int i = 0; i < numDetections; i++) {
       double maxConfidence = 0.0;
       int maxClassId = -1;
       
+      // Class scores start at index 4 (0-3 are bbox)
       for (int j = 4; j < output.length; j++) {
         double confidence = output[j][i];
         if (confidence > maxConfidence) {
@@ -203,35 +130,6 @@ class YoloService {
           'class': maxClassId,
           'label': _labels![maxClassId],
         });
-      }
-    }
-    
-    return detections;
-  }
-  
-  List<Map<String, dynamic>> _processYoloV5Output(List<List<double>> output) {
-    List<Map<String, dynamic>> detections = [];
-    
-    for (var detection in output) {
-      if (detection.length < 5) continue;
-      
-      double objectness = detection[4];
-      if (objectness < CONFIDENCE_THRESHOLD) continue;
-      
-      if (detection.length > 5) {
-        List<double> classScores = detection.sublist(5);
-        double maxConfidence = classScores.reduce((a, b) => a > b ? a : b);
-        int classId = classScores.indexOf(maxConfidence);
-        double confidence = objectness * maxConfidence;
-        
-        if (confidence > CONFIDENCE_THRESHOLD && classId < _labels!.length) {
-          detections.add({
-            'bbox': [detection[0], detection[1], detection[2], detection[3]],
-            'confidence': confidence,
-            'class': classId,
-            'label': _labels![classId],
-          });
-        }
       }
     }
     

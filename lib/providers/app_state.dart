@@ -24,9 +24,9 @@ class AppState extends ChangeNotifier {
   final List<Alert> _alertHistory = [];
   List<PhoneNumber> _phoneNumbers = [];
   final Map<String, bool> _detectionSettings = {
-    'intrusion': true,
+    'motion': true,
     'fire': true,
-    'weapon': true,
+    // 'weapon': true,
   };
   
   SecuritySettings _securitySettings = SecuritySettings();

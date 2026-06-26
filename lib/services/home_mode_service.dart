@@ -1,32 +1,39 @@
 import 'dart:async';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:camera/camera.dart';
 import 'package:image/image.dart' as img;
-import 'yolo_service.dart';
 
 class HomeModeService {
-  // Motion detection
+  // Motion detection state (main thread)
   bool _isMotionDetected = false;
+  bool _alertTriggered = false;
   double _motionThreshold = 25.0;
-  img.Image? _previousFrame;
   
-  // YOLO detection - runs on captured image, not frames
-  final YoloService _yoloService = YoloService();
-  bool _isYoloInitialized = false;
-  bool _isProcessingImage = false;
-  
-  // Detection settings (will be set from AppState)
-  bool _intrusionDetectionEnabled = true;
+  // Detection settings
+  bool _motionDetectionEnabled = true;
   bool _fireDetectionEnabled = true;
-  bool _weaponDetectionEnabled = true;
   
-  // Throttling
-  DateTime _lastYoloRunTime = DateTime.now();
-  static const int YOLO_COOLDOWN_SECONDS = 2;
-  
-  // Frame throttling - MOTION DETECTION RUNS 3-4 TIMES PER SECOND
+  // Frame throttling
   int _frameCounter = 0;
-  static const int PROCESS_EVERY_N_FRAMES = 3; // Process every 3rd frame (~10fps -> 3.3 times/sec)
+  static const int PROCESS_EVERY_N_FRAMES = 3;
+  
+  // Motion tracking thresholds
+  static const double PERSON_MOTION_THRESHOLD = 15.0;
+  static const double SMALL_MOTION_THRESHOLD = 8.0;
+  
+  // Cooldown
+  DateTime _lastAlertTime = DateTime.now();
+  static const int ALERT_COOLDOWN_SECONDS = 5;
+  
+  // Isolate communication
+  SendPort? _isolateSendPort;
+  ReceivePort? _receivePort;
+  Isolate? _isolate;
+  bool _isIsolateReady = false;
+  
+  // Main thread fallback - store previous frame here
+  img.Image? _previousFrameMainThread;
   
   // Callbacks
   Function(bool hasMotion)? onMotionDetected;
@@ -34,12 +41,121 @@ class HomeModeService {
   
   // Getters
   bool get isMotionDetected => _isMotionDetected;
-  bool get isYoloReady => _isYoloInitialized;
+  bool get isYoloReady => true;
   
-  // Methods to update detection settings
-  void setIntrusionDetectionEnabled(bool enabled) {
-    _intrusionDetectionEnabled = enabled;
-    print('👤 Person detection ${enabled ? "ENABLED" : "DISABLED"}');
+  Future<void> initialize() async {
+    print('✅ Home Mode Service initializing with isolate...');
+    
+    await _startIsolate();
+    
+    print('📊 Motion threshold: $_motionThreshold%');
+    print('📊 Person motion threshold: $PERSON_MOTION_THRESHOLD%');
+    print('📊 Small motion filter: < $SMALL_MOTION_THRESHOLD%');
+  }
+  
+  Future<void> _startIsolate() async {
+    try {
+      _receivePort = ReceivePort();
+      
+      _isolate = await Isolate.spawn(
+        _isolateEntryPoint,
+        _receivePort!.sendPort,
+        debugName: 'motion_detector',
+      );
+      
+      final completer = Completer<SendPort>();
+      
+      _receivePort!.listen((message) {
+        if (message is SendPort) {
+          completer.complete(message);
+        } else if (message is Map) {
+          _handleIsolateResult(message);
+        }
+      });
+      
+      _isolateSendPort = await completer.future;
+      _isIsolateReady = true;
+      
+      print('✅ Motion detection isolate started successfully');
+      
+    } catch (e) {
+      print('❌ Failed to start isolate: $e');
+      _isIsolateReady = false;
+    }
+  }
+  
+  static void _isolateEntryPoint(SendPort mainSendPort) {
+    final receivePort = ReceivePort();
+    mainSendPort.send(receivePort.sendPort);
+    
+    final worker = _MotionDetectorWorker();
+    
+    receivePort.listen((message) {
+      if (message is Map) {
+        final result = worker.processFrame(message);
+        if (result != null) {
+          mainSendPort.send(result);
+        }
+      }
+    });
+  }
+  
+  void _handleIsolateResult(Map result) {
+    final type = result['type'] as String?;
+    final data = result['data'];
+    
+    if (type == 'motion_result') {
+      final hasMotion = data['hasMotion'] as bool;
+      final motionPercentage = data['motionPercentage'] as double;
+      final isPersonMotion = data['isPersonMotion'] as bool;
+      final isSignificantMotion = data['isSignificantMotion'] as bool;
+      
+      _processMotionResult(hasMotion, motionPercentage, isPersonMotion, isSignificantMotion);
+    }
+  }
+  
+  void _processMotionResult(bool hasMotion, double motionPercentage, bool isPersonMotion, bool isSignificantMotion) {
+    if (hasMotion) {
+      print('🎥 Motion: ${motionPercentage.toStringAsFixed(1)}% | ' +
+            'Significant: $isSignificantMotion | ' +
+            'Person-sized: $isPersonMotion');
+    }
+    
+    if (isPersonMotion && !_alertTriggered) {
+      final now = DateTime.now();
+      if (now.difference(_lastAlertTime).inSeconds >= ALERT_COOLDOWN_SECONDS) {
+        print('🚨🚨🚨 PERSON DETECTED BY MOTION! 🚨🚨🚨');
+        print('📊 Motion: ${motionPercentage.toStringAsFixed(1)}%');
+        _lastAlertTime = now;
+        _alertTriggered = true;
+        
+        final detection = {
+          'label': 'person',
+          'confidence': 0.95,
+          'bbox': [0.0, 0.0, 1.0, 1.0],
+        };
+        
+        onObjectsDetected?.call([detection]);
+        
+        Future.delayed(const Duration(seconds: ALERT_COOLDOWN_SECONDS), () {
+          _alertTriggered = false;
+        });
+      }
+    }
+    
+    if (_isMotionDetected != hasMotion) {
+      _isMotionDetected = hasMotion;
+      onMotionDetected?.call(_isMotionDetected);
+    }
+    
+    if (!hasMotion) {
+      _alertTriggered = false;
+    }
+  }
+  
+  void setMotionDetectionEnabled(bool enabled) {
+    _motionDetectionEnabled = enabled;
+    print('🎯 Motion detection ${enabled ? "ENABLED" : "DISABLED"}');
   }
   
   void setFireDetectionEnabled(bool enabled) {
@@ -47,59 +163,41 @@ class HomeModeService {
     print('🔥 Fire detection ${enabled ? "ENABLED" : "DISABLED"}');
   }
   
-  void setWeaponDetectionEnabled(bool enabled) {
-    _weaponDetectionEnabled = enabled;
-    print('🔪 Weapon detection ${enabled ? "ENABLED" : "DISABLED"}');
-  }
-  
-  Future<void> initialize() async {
-    try {
-      await _yoloService.loadModel();
-      _isYoloInitialized = true;
-      print('✅ Home Mode Service initialized - Motion detection: ~3-4 FPS');
-    } catch (e) {
-      print('❌ Failed to initialize Home Mode: $e');
-      _isYoloInitialized = false;
+  void setMotionThreshold(double threshold) {
+    _motionThreshold = threshold;
+    if (_isIsolateReady && _isolateSendPort != null) {
+      _isolateSendPort!.send({
+        'type': 'set_threshold',
+        'threshold': threshold,
+      });
     }
   }
   
-  void setMotionThreshold(double threshold) {
-    _motionThreshold = threshold;
-  }
-  
-  // MOTION DETECTION - Runs at ~3-4 times per second (every 3rd frame)
   bool detectMotion(CameraImage cameraImage) {
+    if (!_motionDetectionEnabled) {
+      return false;
+    }
+    
     _frameCounter++;
     if (_frameCounter % PROCESS_EVERY_N_FRAMES != 0) {
       return _isMotionDetected;
     }
     
     try {
-      final currentFrame = _convertYUV420ToImage(cameraImage);
-      if (currentFrame == null) return false;
+      final imageBytes = _convertYUV420ToBytes(cameraImage);
       
-      if (_previousFrame == null) {
-        _previousFrame = currentFrame;
-        return false;
+      if (_isIsolateReady && _isolateSendPort != null) {
+        _isolateSendPort!.send({
+          'type': 'detect_motion',
+          'imageBytes': imageBytes,
+          'width': cameraImage.width,
+          'height': cameraImage.height,
+          'motionThreshold': _motionThreshold,
+        });
+        return _isMotionDetected;
+      } else {
+        return _detectMotionMainThread(cameraImage);
       }
-      
-      final motionPercentage = _calculateMotionPercentage(_previousFrame!, currentFrame);
-      _previousFrame = currentFrame;
-      
-      final hasMotion = motionPercentage > _motionThreshold;
-      
-      // Only trigger YOLO when motion goes from false to true (start of motion)
-      if (hasMotion && !_isMotionDetected) {
-        print('🎥 Motion detected: ${motionPercentage.toStringAsFixed(1)}%');
-        _captureAndProcessImage(cameraImage);
-      }
-      
-      if (_isMotionDetected != hasMotion) {
-        _isMotionDetected = hasMotion;
-        onMotionDetected?.call(_isMotionDetected);
-      }
-      
-      return hasMotion;
       
     } catch (e) {
       print('❌ Motion detection error: $e');
@@ -107,94 +205,97 @@ class HomeModeService {
     }
   }
   
-  // YOLO - Runs only when motion is detected, with 2 second cooldown
-  Future<void> _captureAndProcessImage(CameraImage cameraImage) async {
-    final now = DateTime.now();
-    if (now.difference(_lastYoloRunTime).inSeconds < YOLO_COOLDOWN_SECONDS) return;
-    if (_isProcessingImage) return;
-    
-    _isProcessingImage = true;
-    _lastYoloRunTime = now;
-    
-    print('📸 Capturing image for YOLO analysis...');
-    
+  // FIXED: Uses _previousFrameMainThread
+  bool _detectMotionMainThread(CameraImage cameraImage) {
     try {
-      final imageBytes = _convertYUV420ToBytes(cameraImage);
+      final currentFrame = _convertYUV420ToImage(cameraImage);
+      if (currentFrame == null) return false;
       
-      final detections = await _yoloService.detect(
-        imageBytes, 
-        cameraImage.width, 
-        cameraImage.height
-      );
+      if (_previousFrameMainThread == null) {
+        _previousFrameMainThread = currentFrame;
+        return false;
+      }
       
-      // FILTER DETECTIONS BASED ON ENABLED SETTINGS
-      final threats = <Map<String, dynamic>>[];
+      final result = _calculateSmartMotionMainThread(_previousFrameMainThread!, currentFrame);
+      _previousFrameMainThread = currentFrame;
       
-      for (final detection in detections) {
-        final label = detection['label'].toString().toLowerCase();
-        final confidence = detection['confidence'] as double;
-        
-        if (confidence < 0.6) continue;
-        
-        // Check each detection type against enabled settings
-        if (label.contains('person')) {
-          if (_intrusionDetectionEnabled) {
-            threats.add(detection);
-            print('👤 Person detected - alert sent (enabled)');
-          } else {
-            print('👤 Person detected - IGNORED (detection disabled)');
-          }
-        }
-        else if (label.contains('fire') || label.contains('smoke') || label.contains('flame')) {
-          if (_fireDetectionEnabled) {
-            threats.add(detection);
-            print('🔥 Fire detected - alert sent (enabled)');
-          } else {
-            print('🔥 Fire detected - IGNORED (detection disabled)');
-          }
-        }
-        else if (label.contains('knife') || label.contains('gun') || label.contains('weapon') || label.contains('scissors')) {
-          if (_weaponDetectionEnabled) {
-            threats.add(detection);
-            print('🔪 Weapon detected - alert sent (enabled)');
-          } else {
-            print('🔪 Weapon detected - IGNORED (detection disabled)');
-          }
+      final hasMotion = result.percentage > _motionThreshold;
+      final isPersonMotion = result.percentage > PERSON_MOTION_THRESHOLD && result.isSignificantMotion;
+      
+      if (isPersonMotion && !_alertTriggered) {
+        final now = DateTime.now();
+        if (now.difference(_lastAlertTime).inSeconds >= ALERT_COOLDOWN_SECONDS) {
+          print('🚨 PERSON DETECTED BY MOTION (main thread)!');
+          _lastAlertTime = now;
+          _alertTriggered = true;
+          
+          final detection = {
+            'label': 'person',
+            'confidence': 0.95,
+            'bbox': [0.0, 0.0, 1.0, 1.0],
+          };
+          
+          onObjectsDetected?.call([detection]);
+          
+          Future.delayed(const Duration(seconds: ALERT_COOLDOWN_SECONDS), () {
+            _alertTriggered = false;
+          });
         }
       }
       
-      if (threats.isNotEmpty) {
-        print('🚨 ${threats.length} threats detected!');
-        onObjectsDetected?.call(threats);
+      if (_isMotionDetected != hasMotion) {
+        _isMotionDetected = hasMotion;
+        onMotionDetected?.call(_isMotionDetected);
       }
+      
+      if (!hasMotion) {
+        _alertTriggered = false;
+      }
+      
+      return hasMotion;
       
     } catch (e) {
-      print('❌ YOLO detection error: $e');
-    } finally {
-      _isProcessingImage = false;
+      return false;
     }
   }
   
-  double _calculateMotionPercentage(img.Image frame1, img.Image frame2) {
-    if (frame1.width != frame2.width || frame1.height != frame2.height) return 0.0;
+  SmartMotionResult _calculateSmartMotionMainThread(img.Image frame1, img.Image frame2) {
+    if (frame1.width != frame2.width || frame1.height != frame2.height) {
+      return SmartMotionResult(percentage: 0.0, isSignificantMotion: false);
+    }
     
     int changedPixels = 0;
+    int significantChangedPixels = 0;
     int totalSamples = 0;
     
-    for (int y = 0; y < frame1.height; y += 8) {
-      for (int x = 0; x < frame1.width; x += 8) {
+    for (int y = 0; y < frame1.height; y += 6) {
+      for (int x = 0; x < frame1.width; x += 6) {
         final p1 = frame1.getPixel(x, y);
         final p2 = frame2.getPixel(x, y);
         
         final l1 = (p1.r + p1.g + p1.b) ~/ 3;
         final l2 = (p2.r + p2.g + p2.b) ~/ 3;
+        final diff = (l1 - l2).abs();
         
-        if ((l1 - l2).abs() > 30) changedPixels++;
+        if (diff > 30) {
+          changedPixels++;
+          if (diff > 80) {
+            significantChangedPixels++;
+          }
+        }
         totalSamples++;
       }
     }
     
-    return (changedPixels / totalSamples) * 100;
+    final percentage = (changedPixels / totalSamples) * 100;
+    final significantPercentage = (significantChangedPixels / totalSamples) * 100;
+    final bool isSignificantMotion = significantPercentage > SMALL_MOTION_THRESHOLD;
+    
+    return SmartMotionResult(
+      percentage: percentage,
+      isSignificantMotion: isSignificantMotion,
+      significantPercentage: significantPercentage,
+    );
   }
   
   img.Image? _convertYUV420ToImage(CameraImage cameraImage) {
@@ -254,14 +355,126 @@ class HomeModeService {
   }
   
   void reset() {
-    _previousFrame = null;
     _isMotionDetected = false;
+    _alertTriggered = false;
     _frameCounter = 0;
-    _isProcessingImage = false;
+    _previousFrameMainThread = null;
   }
   
   void dispose() {
+    _isolate?.kill(priority: Isolate.immediate);
+    _receivePort?.close();
     reset();
-    _yoloService.dispose();
   }
+}
+
+// Worker class that runs inside the isolate
+class _MotionDetectorWorker {
+  img.Image? _previousFrame;
+  
+  Map? processFrame(Map message) {
+    final type = message['type'] as String?;
+    
+    if (type == 'detect_motion') {
+      final imageBytes = message['imageBytes'] as Uint8List;
+      final width = message['width'] as int;
+      final height = message['height'] as int;
+      final motionThreshold = message['motionThreshold'] as double? ?? 25.0;
+      
+      final currentFrame = img.decodeImage(imageBytes);
+      if (currentFrame == null) return null;
+      
+      final result = _calculateSmartMotion(currentFrame, motionThreshold);
+      
+      _previousFrame = currentFrame;
+      
+      return {
+        'type': 'motion_result',
+        'data': {
+          'hasMotion': result.hasMotion,
+          'motionPercentage': result.motionPercentage,
+          'isPersonMotion': result.isPersonMotion,
+          'isSignificantMotion': result.isSignificantMotion,
+        }
+      };
+    } else if (type == 'set_threshold') {
+      return null;
+    }
+    
+    return null;
+  }
+  
+  MotionResult _calculateSmartMotion(img.Image currentFrame, double threshold) {
+    if (_previousFrame == null) {
+      return MotionResult(
+        hasMotion: false,
+        motionPercentage: 0.0,
+        isPersonMotion: false,
+        isSignificantMotion: false,
+      );
+    }
+    
+    int changedPixels = 0;
+    int significantChangedPixels = 0;
+    int totalSamples = 0;
+    
+    for (int y = 0; y < currentFrame.height; y += 6) {
+      for (int x = 0; x < currentFrame.width; x += 6) {
+        final p1 = _previousFrame!.getPixel(x, y);
+        final p2 = currentFrame.getPixel(x, y);
+        
+        final l1 = (p1.r + p1.g + p1.b) ~/ 3;
+        final l2 = (p2.r + p2.g + p2.b) ~/ 3;
+        final diff = (l1 - l2).abs();
+        
+        if (diff > 30) {
+          changedPixels++;
+          if (diff > 80) {
+            significantChangedPixels++;
+          }
+        }
+        totalSamples++;
+      }
+    }
+    
+    final percentage = (changedPixels / totalSamples) * 100;
+    final significantPercentage = (significantChangedPixels / totalSamples) * 100;
+    
+    final hasMotion = percentage > threshold;
+    final isSignificantMotion = significantPercentage > 8.0;
+    final isPersonMotion = hasMotion && isSignificantMotion && percentage > 15.0;
+    
+    return MotionResult(
+      hasMotion: hasMotion,
+      motionPercentage: percentage,
+      isPersonMotion: isPersonMotion,
+      isSignificantMotion: isSignificantMotion,
+    );
+  }
+}
+
+class MotionResult {
+  final bool hasMotion;
+  final double motionPercentage;
+  final bool isPersonMotion;
+  final bool isSignificantMotion;
+  
+  MotionResult({
+    required this.hasMotion,
+    required this.motionPercentage,
+    required this.isPersonMotion,
+    required this.isSignificantMotion,
+  });
+}
+
+class SmartMotionResult {
+  final double percentage;
+  final bool isSignificantMotion;
+  final double significantPercentage;
+  
+  SmartMotionResult({
+    required this.percentage,
+    this.isSignificantMotion = false,
+    this.significantPercentage = 0.0,
+  });
 }

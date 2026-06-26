@@ -164,17 +164,15 @@ class _SettingsTabState extends State<SettingsTab> {
                         },
                       ),
                       const SizedBox(height: 16),
-                      _buildToggle('Intrusion Detection', 'Detect unauthorized persons',
-                        appState.detectionSettings['intrusion'] ?? false,
-                        () => detectionProvider.toggleDetectionSetting('intrusion')),
+                      // REPLACED: Motion Detection toggle (was Intrusion Detection)
+                      _buildToggle('Motion Detection', 'Detect person movement',
+                        appState.detectionSettings['motion'] ?? true,
+                        () => detectionProvider.toggleDetectionSetting('motion')),
                       const SizedBox(height: 16),
-                      _buildToggle('Fire Detection', 'Detect smoke and flames',
-                        appState.detectionSettings['fire'] ?? false,
+                      // REPLACED: Fire Detection toggle (kept)
+                      _buildToggle('Fire Detection', 'Detect fire in camera view',
+                        appState.detectionSettings['fire'] ?? true,
                         () => detectionProvider.toggleDetectionSetting('fire')),
-                      const SizedBox(height: 16),
-                      _buildToggle('Weapon Detection', 'Detect dangerous objects',
-                        appState.detectionSettings['weapon'] ?? false,
-                        () => detectionProvider.toggleDetectionSetting('weapon')),
                     ],
                   ),
                 ),
@@ -299,17 +297,6 @@ class _SettingsTabState extends State<SettingsTab> {
                         appState.setVideoSource('rtsp');
                       },
                     ),
-                    // const SizedBox(height: 12),
-                    // _buildSourceCard(
-                    //   title: 'Upload Video',
-                    //   description: 'Test detection with recorded video file',
-                    //   icon: Icons.upload_file,
-                    //   isSelected: _videoSource == 'upload',
-                    //   onTap: () {
-                    //     setState(() => _videoSource = 'upload');
-                    //     appState.setVideoSource('upload');
-                    //   },
-                    // ),
                     
                     // RTSP Settings
                     if (_videoSource == 'rtsp') ...[
@@ -394,76 +381,6 @@ class _SettingsTabState extends State<SettingsTab> {
                                 ],
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    
-                    // Video Upload Settings
-                    if (_videoSource == 'upload') ...[
-                      const SizedBox(height: 16),
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.05),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFF3b82f6).withOpacity(0.3)),
-                        ),
-                        child: Column(
-                          children: [
-                            const Icon(Icons.cloud_upload, color: Color(0xFF60a5fa), size: 48),
-                            const SizedBox(height: 12),
-                            const Text('Upload Video File', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
-                            const SizedBox(height: 4),
-                            Text('Supported formats: MP4, AVI, MOV', style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 12)),
-                            const SizedBox(height: 16),
-                            Container(
-                              width: double.infinity,
-                              decoration: BoxDecoration(
-                                gradient: const LinearGradient(colors: [Color(0xFF3b82f6), Color(0xFF2563eb)]),
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                              child: ElevatedButton(
-                                onPressed: () async {
-                                  final result = await FilePicker.platform?.pickFiles(type: FileType.video, allowMultiple: false);
-                                  if (result != null && result.files.isNotEmpty) {
-                                    appState.setUploadedVideoPath(result.files.single.path!);
-                                    if (mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(content: Text('Video loaded: ${result.files.single.name}'), backgroundColor: const Color(0xFF22c55e)),
-                                      );
-                                    }
-                                  }
-                                },
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: Colors.transparent,
-                                  padding: const EdgeInsets.symmetric(vertical: 14),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                                ),
-                                child: const Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(Icons.folder_open, size: 20),
-                                    SizedBox(width: 8),
-                                    Text('Choose Video File', style: TextStyle(fontWeight: FontWeight.w600)),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            if (appState.uploadedVideoPath != null) ...[
-                              const SizedBox(height: 12),
-                              Container(
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(color: const Color(0xFF22c55e).withOpacity(0.1), borderRadius: BorderRadius.circular(12)),
-                                child: Row(
-                                  children: [
-                                    const Icon(Icons.check_circle, color: Color(0xFF4ade80), size: 16),
-                                    const SizedBox(width: 8),
-                                    Expanded(child: Text('Video ready for testing', style: const TextStyle(color: Color(0xFF4ade80), fontSize: 12))),
-                                  ],
-                                ),
-                              ),
-                            ],
                           ],
                         ),
                       ),
@@ -556,24 +473,20 @@ class _SettingsTabState extends State<SettingsTab> {
               ),
               const SizedBox(height: 20),
 
-              // Detection Settings
+              // Detection Settings - REPLACED with Motion and Fire only
               _buildSection(
                 icon: Icons.shield_outlined,
                 iconColor: const Color(0xFFa855f7),
                 title: 'Detection Settings',
                 child: Column(
                   children: [
-                    _buildToggle('Motion Detection', 'Detect unauthorized persons',
-                      appState.detectionSettings['intrusion'] ?? false,
-                      () => detectionProvider.toggleDetectionSetting('intrusion')),
+                    _buildToggle('Motion Detection', 'Detect person movement',
+                      appState.detectionSettings['motion'] ?? true,
+                      () => detectionProvider.toggleDetectionSetting('motion')),
                     const SizedBox(height: 16),
-                    _buildToggle('Fire Detection', 'Detect smoke and flames',
-                      appState.detectionSettings['fire'] ?? false,
+                    _buildToggle('Fire Detection', 'Detect fire in camera view',
+                      appState.detectionSettings['fire'] ?? true,
                       () => detectionProvider.toggleDetectionSetting('fire')),
-                    const SizedBox(height: 16),
-                    _buildToggle('Weapon Detection', 'Detect dangerous objects',
-                      appState.detectionSettings['weapon'] ?? false,
-                      () => detectionProvider.toggleDetectionSetting('weapon')),
                   ],
                 ),
               ),

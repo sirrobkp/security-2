@@ -127,7 +127,7 @@ class DetectionProvider extends ChangeNotifier {
   Future<void> initializeModels() async {
     try {
       await _homeModeService.initialize();
-      print('✅ Home Mode Service initialized');
+      print('✅ Home Mode Service initialized - Smart motion detection only');
     } catch (e) {
       print('❌ Failed to initialize models: $e');
     }
@@ -259,6 +259,8 @@ class DetectionProvider extends ChangeNotifier {
   }
 
   void _setupCallbacks() {
+    print('🔧 Setting up callbacks...');
+    
     _homeModeService.onMotionDetected = (hasMotion) {
       _isMotionDetected = hasMotion;
       _motionIntensity = hasMotion ? 0.8 : 0.0;
@@ -266,6 +268,7 @@ class DetectionProvider extends ChangeNotifier {
     };
     
     _homeModeService.onObjectsDetected = (detections) {
+      print('🔴🔴🔴🔴🔴 PERSON DETECTED BY MOTION! 🔴🔴🔴🔴🔴');
       _handleThreatDetections(detections);
     };
 
@@ -279,7 +282,6 @@ class DetectionProvider extends ChangeNotifier {
       );
       _appState?.setCurrentThreat(theftAlert);
       _alertService.forcePlayAlarm();
-      // Also send WhatsApp for theft
       _triggerAlert(type: 'theft', confidence: 100);
     };
 
@@ -312,6 +314,8 @@ class DetectionProvider extends ChangeNotifier {
     _alertService.onAlertCreated = (alert) {
       _appState?.setCurrentThreat(alert);
     };
+    
+    print('✅ Callbacks set up complete');
   }
 
   void setAppState(AppState appState) {
@@ -325,17 +329,16 @@ class DetectionProvider extends ChangeNotifier {
   void updateDetectionSettings() {
     if (_appState == null) return;
     
-    _homeModeService.setIntrusionDetectionEnabled(
-      _appState!.detectionSettings['intrusion'] ?? true
+    // Motion detection toggle
+    _homeModeService.setMotionDetectionEnabled(
+      _appState!.detectionSettings['motion'] ?? true
     );
+    // Fire detection toggle
     _homeModeService.setFireDetectionEnabled(
       _appState!.detectionSettings['fire'] ?? true
     );
-    _homeModeService.setWeaponDetectionEnabled(
-      _appState!.detectionSettings['weapon'] ?? true
-    );
     
-    print('📋 Detection settings synced: intrusion=${_appState!.detectionSettings['intrusion']}, fire=${_appState!.detectionSettings['fire']}, weapon=${_appState!.detectionSettings['weapon']}');
+    print('📋 Detection settings synced: motion=${_appState!.detectionSettings['motion']}, fire=${_appState!.detectionSettings['fire']}');
   }
 
   void toggleDetectionSetting(String key) {
@@ -348,16 +351,12 @@ class DetectionProvider extends ChangeNotifier {
     if (!_isDetecting) return;
     if (!(_appState?.isHomeMode ?? true)) return;
     
-    // Throttle to 30fps max
     final now = DateTime.now();
     if (now.difference(_lastFrameTime).inMilliseconds < 33) return;
     _lastFrameTime = now;
     
-    // Motion detection runs in isolate - doesn't block UI
+    // Motion detection only - no YOLO!
     _homeModeService.detectMotion(cameraImage);
-    
-    // YOLO runs in isolate when motion detected
-    // Results come back via callbacks
   }
 
   void _triggerSOSAlert({Position? location, String? address}) {
@@ -370,21 +369,29 @@ class DetectionProvider extends ChangeNotifier {
   }
 
   void _handleThreatDetections(List<Map<String, dynamic>> detections) {
+    print('🔍🔍🔍 _handleThreatDetections called! 🔍🔍🔍');
+    
+    // Check if motion detection is enabled
+    if (!(_appState?.detectionSettings['motion'] ?? true)) {
+      print('⏭️ Motion detection disabled - ignoring detection');
+      return;
+    }
+    
     for (final detection in detections) {
       final label = detection['label'].toString().toLowerCase();
       final confidence = (detection['confidence'] as double) * 100;
       
-      if (label.contains('fire') || label.contains('smoke')) {
+      // Only handle person detections from motion
+      if (label.contains('person')) {
+        print('🚶 Person detected by motion! Confidence: ${confidence.round()}%');
+        _triggerAlert(type: 'intrusion', confidence: confidence.round());
+      } else if (label.contains('fire') || label.contains('smoke')) {
+        // Check if fire detection is enabled
         if (_appState?.detectionSettings['fire'] ?? true) {
+          print('🔥 Fire detected! Confidence: ${confidence.round()}%');
           _triggerAlert(type: 'fire', confidence: confidence.round());
-        }
-      } else if (label.contains('knife') || label.contains('gun') || label.contains('weapon')) {
-        if (_appState?.detectionSettings['weapon'] ?? true) {
-          _triggerAlert(type: 'weapon', confidence: confidence.round());
-        }
-      } else if (label.contains('person')) {
-        if (_appState?.detectionSettings['intrusion'] ?? true) {
-          _triggerAlert(type: 'intrusion', confidence: confidence.round());
+        } else {
+          print('⏭️ Fire detection disabled - ignoring');
         }
       }
     }
@@ -434,9 +441,14 @@ class DetectionProvider extends ChangeNotifier {
     Position? location,
     String? address,
   }) async {
-    if (_appState == null) return;
+    print('🚨🚨🚨 _triggerAlert CALLED! type="$type", confidence=$confidence 🚨🚨🚨');
     
-    // Check if this is a camera detection (intrusion, fire, weapon)
+    if (_appState == null) {
+      print('❌ _appState is null!');
+      return;
+    }
+    
+    // Check if this is a camera detection (motion or fire)
     final isCameraDetection = type == 'intrusion' || type == 'fire' || type == 'weapon';
     
     // Only apply sound and WhatsApp settings to camera detections
@@ -463,6 +475,8 @@ class DetectionProvider extends ChangeNotifier {
       }
     }
     
+    print('📤 Sending alert to AlertService...');
+    
     await _alertService.triggerAlert(
       type: type,
       confidence: confidence,
@@ -474,6 +488,8 @@ class DetectionProvider extends ChangeNotifier {
       location: location,
       address: address,
     );
+    
+    print('✅ Alert sent to AlertService successfully!');
   }
 
   void setMotionThreshold(double threshold) {
