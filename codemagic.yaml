@@ -18,7 +18,12 @@ workflows:
           flutter pub get
       - name: Install iOS dependencies (Pods)
         script: |
-          cd ios && pod install && cd ..
+          cd ios
+          # FORCE: Nuke any locked snapshots or cached versions causing conflicts
+          rm -rf Pods Podfile.lock
+          # FORCE: Update the spec repos and generate a completely fresh dependency tree
+          pod install --repo-update
+          cd ..
       - name: Build iOS
         script: |
           flutter build ios --release --no-codesign
