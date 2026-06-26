@@ -43,24 +43,6 @@ post_install do |installer|
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
     
-    # 1. FIXED: Using absolute __dir__ path so Codemagic successfully locates and patches basic_seq.h
-    if target.name == 'gRPC-Core'
-      target.build_configurations.each do |config|
-        grpc_file_path = File.join(__dir__, "Pods/gRPC-Core/src/core/lib/promise/detail/basic_seq.h")
-        if File.exist?(grpc_file_path)
-          file_content = File.read(grpc_file_path)
-          broken_line = 'return Traits::template CallSeqFactory(f_, *cur_, std::move(arg));'
-          patched_line = 'return Traits::template CallSeqFactory<>(f_, *cur_, std::move(arg));'
-          
-          if file_content.include?(broken_line)
-            file_content.gsub!(broken_line, patched_line)
-            File.open(grpc_file_path, "w") { |file| file.puts file_content }
-          end
-        end
-      end
-    end
-
-    # 2. FIX: Remove the legacy warning inhibitor causing the '-G' error
     if target.name == 'BoringSSL-GRPC'
       target.source_build_phase.files.each do |file|
         if file.settings && file.settings['COMPILER_FLAGS']
@@ -71,7 +53,6 @@ post_install do |installer|
       end
     end
 
-    # 3. FIX: Ensure all individual pods align with minimum iOS 14.0 target deployment
     target.build_configurations.each do |config|
       config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '14.0'
     end
