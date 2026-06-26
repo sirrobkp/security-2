@@ -1,9 +1,8 @@
-# Uncomment this line to define a global platform for your project
 $FirebaseSDKVersion = '10.25.0'
+
 source 'https://github.com/CocoaPods/Specs.git'
 platform :ios, '14.0'
 
-# CocoaPods analytics sends network stats synchronously affecting flutter build latency.
 ENV['COCOAPODS_DISABLE_STATS'] = 'true'
 
 project 'Runner', {
@@ -32,6 +31,9 @@ flutter_ios_podfile_setup
 target 'Runner' do
   use_frameworks!
 
+  # FORCE: Tell CocoaPods to bypass the locked snapshot version and resolve this dependency cleanly
+  pod 'PromisesObjC', '~> 2.1'
+
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
   target 'RunnerTests' do
     inherit! :search_paths
@@ -42,26 +44,24 @@ post_install do |installer|
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
     
-    # 1. ULTIMATE FIX: Automatically find and fix the invalid C++ syntax in gRPC-Core's basic_seq.h file
+    # 1. FIX: Patch the invalid C++ syntax in gRPC-Core's basic_seq.h file
     if target.name == 'gRPC-Core'
       target.build_configurations.each do |config|
         grpc_file_path = "Pods/gRPC-Core/src/core/lib/promise/detail/basic_seq.h"
         if File.exist?(grpc_file_path)
           file_content = File.read(grpc_file_path)
-          # Target the specific line breaking Xcode 16.3+ compilers
           broken_line = 'return Traits::template CallSeqFactory(f_, *cur_, std::move(arg));'
           patched_line = 'return Traits::template CallSeqFactory<>(f_, *cur_, std::move(arg));'
           
           if file_content.include?(broken_line)
             file_content.gsub!(broken_line, patched_line)
             File.open(grpc_file_path, "w") { |file| file.puts file_content }
-            puts "Successfully patched gRPC-Core basic_seq.h template issue!"
           end
         end
       end
     end
 
-    # 2. FIX: Remove the legacy warning inhibitor from BoringSSL causing the original '-G' error
+    # 2. FIX: Remove the legacy warning inhibitor causing the '-G' error
     if target.name == 'BoringSSL-GRPC'
       target.source_build_phase.files.each do |file|
         if file.settings && file.settings['COMPILER_FLAGS']
@@ -72,7 +72,7 @@ post_install do |installer|
       end
     end
 
-    # 3. FIX: Ensure all individual pods align with your minimum iOS 14.0 target deployment
+    # 3. FIX: Ensure all individual pods align with minimum iOS 14.0 target deployment
     target.build_configurations.each do |config|
       config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '14.0'
     end

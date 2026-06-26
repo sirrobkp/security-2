@@ -1229,6 +1229,7 @@ DEPENDENCIES:
   - flutter_secure_storage (from `.symlinks/plugins/flutter_secure_storage/ios`)
   - flutter_sound (from `.symlinks/plugins/flutter_sound/ios`)
   - permission_handler_apple (from `.symlinks/plugins/permission_handler_apple/ios`)
+  - PromisesObjC (~> 2.1)
   - proximity_sensor (from `.symlinks/plugins/proximity_sensor/ios`)
   - sensors_plus (from `.symlinks/plugins/sensors_plus/ios`)
   - share_plus (from `.symlinks/plugins/share_plus/ios`)
@@ -1352,6 +1353,6 @@ SPEC CHECKSUMS:
   tflite_flutter: 9433d086a3060431bbc9f3c7c20d017db0e72d08
   video_thumbnail: c4e2a3c539e247d4de13cd545344fd2d26ffafd1
 
-PODFILE CHECKSUM: d43188d14f16c7a6a644308e51c7161af3b91ce9
+PODFILE CHECKSUM: 65984d39013e441d4b3961f2707bf834a3697535
 
 COCOAPODS: 1.16.2
