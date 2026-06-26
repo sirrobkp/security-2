@@ -24,7 +24,7 @@ workflows:
           cd ..
       - name: Build iOS
         script: |
-          # BRUTE FORCE FIX: Loop through and patch EVERY copy of basic_seq.h across all gRPC dependencies
+          # 1. FIX: Loop through and patch EVERY copy of basic_seq.h across all gRPC dependencies
           echo "Searching for and patching all gRPC C++ template syntax errors..."
           find ios/Pods -name "basic_seq.h" | while read -r TARGET_FILE; do
             if [ -f "$TARGET_FILE" ]; then
@@ -32,6 +32,18 @@ workflows:
               sed -i '' 's/Traits::template CallSeqFactory(/Traits::template CallSeqFactory<>(/' "$TARGET_FILE"
             fi
           done
+
+          # 2. BRUTE FORCE FIX: Rewrite the legacy non-modular import inside firebase_app_check package
+          echo "Patching non-modular header issue inside firebase_app_check plugin..."
+          APP_CHECK_HEADER=$(find /Users/builder/.pub-cache/hosted/pub.dev -name "FLTAppCheckProvider.h" 2>/dev/null | head -n 1)
+          if [ -f "$APP_CHECK_HEADER" ]; then
+            echo "Found file at: $APP_CHECK_HEADER"
+            # Swap out legacy quote-include for modern modular framework import syntax
+            sed -i '' 's/#import "Firebase.h"/@import Firebase;/' "$APP_CHECK_HEADER"
+            echo "Successfully patched non-modular import string!"
+          else
+            echo "Warning: Could not locate FLTAppCheckProvider.h in pub cache"
+          fi
 
           # Fire the build
           flutter build ios --release --no-codesign
