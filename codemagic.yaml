@@ -24,12 +24,14 @@ workflows:
           cd ..
       - name: Build iOS
         script: |
-          # BRUTE FORCE FIX: Force-patch the broken C++ template line right before the build execution
-          TARGET_FILE="ios/Pods/gRPC-Core/src/core/lib/promise/detail/basic_seq.h"
-          if [ -f "$TARGET_FILE" ]; then
-            echo "Patching gRPC C++ template syntax error for Xcode compatibility..."
-            sed -i '' 's/Traits::template CallSeqFactory(/Traits::template CallSeqFactory<>(/' "$TARGET_FILE"
-          fi
+          # BRUTE FORCE FIX: Loop through and patch EVERY copy of basic_seq.h across all gRPC dependencies
+          echo "Searching for and patching all gRPC C++ template syntax errors..."
+          find ios/Pods -name "basic_seq.h" | while read -r TARGET_FILE; do
+            if [ -f "$TARGET_FILE" ]; then
+              echo "Patching: $TARGET_FILE"
+              sed -i '' 's/Traits::template CallSeqFactory(/Traits::template CallSeqFactory<>(/' "$TARGET_FILE"
+            fi
+          done
 
           # Fire the build
           flutter build ios --release --no-codesign
