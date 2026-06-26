@@ -31,24 +31,24 @@ flutter_ios_podfile_setup
 target 'Runner' do
   use_frameworks!
 
-  # FIX: Allow Firebase's preferred 1.62.x range, but force CocoaPods to pick the latest patch version
-  pod 'gRPC-Core', '~> 1.62.0'
-  pod 'gRPC-C++', '~> 1.62.0'
-
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
   target 'RunnerTests' do
     inherit! :search_paths
   end
 end
 
-# FIX: Force CocoaPods to recognize iOS 14.0 during the dependency resolution stage
-prepare_command = 'export IPHONEOS_DEPLOYMENT_TARGET=14.0'
-
 post_install do |installer|
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
     
-    # FIX: Remove the legacy warning inhibitor from BoringSSL causing the '-G' compiler error
+    # 1. FIX: Force gRPC to use an older C++ standard so it compiles on modern Xcode
+    if target.name.start_with?('gRPC') || target.name.start_with?('BoringSSL')
+      target.build_configurations.each do |config|
+        config.build_settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'c++14'
+      end
+    end
+
+    # 2. FIX: Remove the legacy warning inhibitor from BoringSSL causing the '-G' compiler error
     if target.name == 'BoringSSL-GRPC'
       target.source_build_phase.files.each do |file|
         if file.settings && file.settings['COMPILER_FLAGS']
@@ -59,7 +59,7 @@ post_install do |installer|
       end
     end
 
-    # FIX: Ensure all individual pods align with your minimum iOS 14.0 target deployment
+    # 3. FIX: Ensure all individual pods align with your minimum iOS 14.0 target deployment
     target.build_configurations.each do |config|
       config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '14.0'
     end
