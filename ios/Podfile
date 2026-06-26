@@ -31,7 +31,6 @@ flutter_ios_podfile_setup
 target 'Runner' do
   use_frameworks!
 
-  # FORCE: Tell CocoaPods to bypass the locked snapshot version and resolve this dependency cleanly
   pod 'PromisesObjC', '~> 2.1'
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
@@ -44,10 +43,10 @@ post_install do |installer|
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
     
-    # 1. FIX: Patch the invalid C++ syntax in gRPC-Core's basic_seq.h file
+    # 1. FIXED: Using absolute __dir__ path so Codemagic successfully locates and patches basic_seq.h
     if target.name == 'gRPC-Core'
       target.build_configurations.each do |config|
-        grpc_file_path = "Pods/gRPC-Core/src/core/lib/promise/detail/basic_seq.h"
+        grpc_file_path = File.join(__dir__, "Pods/gRPC-Core/src/core/lib/promise/detail/basic_seq.h")
         if File.exist?(grpc_file_path)
           file_content = File.read(grpc_file_path)
           broken_line = 'return Traits::template CallSeqFactory(f_, *cur_, std::move(arg));'
