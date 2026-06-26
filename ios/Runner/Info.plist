@@ -45,5 +45,62 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	
+	<!-- ========================================== -->
+	<!-- PERMISSIONS FOR SECUREVISION APP           -->
+	<!-- ========================================== -->
+	
+	<!-- Camera Permission -->
+	<key>NSCameraUsageDescription</key>
+	<string>SecureVision needs camera access to detect threats and capture snapshots of security events.</string>
+	
+	<!-- Microphone Permission -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>SecureVision needs microphone access to record audio during SOS emergencies.</string>
+	
+	<!-- Location Permission (When In Use) -->
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>SecureVision needs your location to send your exact position during SOS alerts.</string>
+	
+	<!-- Location Permission (Always) - Optional, for background location -->
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>SecureVision needs your location to send your exact position during SOS alerts, even when the app is in the background.</string>
+	
+	<!-- Photo Library Permission (Save snapshots) -->
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>SecureVision needs photo library access to save threat snapshots to your camera roll.</string>
+	
+	<!-- Photo Library Permission (Read) -->
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>SecureVision needs photo library access to select images for threat analysis.</string>
+	
+	<!-- Motion / Sensors Permission -->
+	<key>NSMotionUsageDescription</key>
+	<string>SecureVision uses motion sensors to detect panic events and pocket detection.</string>
+	
+	<!-- App Transport Security (Allow HTTP for RTSP streams) -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+		<key>NSAllowsArbitraryLoadsForMedia</key>
+		<true/>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
+	
+	<!-- Background Modes (Optional - for background tasks) -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+		<string>location</string>
+		<string>fetch</string>
+		<string>remote-notification</string>
+	</array>
+	
+	<!-- Firebase Cloud Messaging (Push Notifications) -->
+	<key>FirebaseAppDelegateProxyEnabled</key>
+	<false/>
+	
 </dict>
 </plist>
