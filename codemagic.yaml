@@ -24,30 +24,15 @@ workflows:
           cd ..
       - name: Build iOS
         script: |
-          # 1. RUNTIME REWRITE FILTER: Wait for Flutter to copy dependencies, then instantly modify them in place
-          (
-            echo "Starting continuous background file patch monitor..."
-            for i in {1..30}; do
-              # Patch the C++ template bugs if they pop back up
-              find ios/Pods -name "basic_seq.h" 2>/dev/null | while read -r TARGET_FILE; do
-                if grep -q 'Traits::template CallSeqFactory(' "$TARGET_FILE"; then
-                  sed -i '' 's/Traits::template CallSeqFactory(/Traits::template CallSeqFactory<>(/' "$TARGET_FILE"
-                  echo "Background monitor successfully patched C++ template: $TARGET_FILE"
-                fi
-              done
+          # Patch all copies of basic_seq.h across gRPC dependencies right before compiling
+          echo "Patching gRPC C++ template syntax errors..."
+          find ios/Pods -name "basic_seq.h" 2>/dev/null | while read -r TARGET_FILE; do
+            if [ -f "$TARGET_FILE" ]; then
+              sed -i '' 's/Traits::template CallSeqFactory(/Traits::template CallSeqFactory<>(/' "$TARGET_FILE"
+            fi
+          done
 
-              # Patch the non-modular header issue inside the active build workspace
-              find ios/Pods -name "FLTAppCheckProvider.h" 2>/dev/null | while read -r HEADER_FILE; do
-                if grep -q '#import "Firebase.h"' "$HEADER_FILE"; then
-                  sed -i '' 's/#import "Firebase.h"/@import Firebase;/' "$HEADER_FILE"
-                  echo "Background monitor successfully patched app check module import: $HEADER_FILE"
-                fi
-              done
-              sleep 2
-            done
-          ) &
-
-          # Fire the build immediately while our monitor runs concurrently
+          # Fire the build
           flutter build ios --release --no-codesign
       - name: Create IPA
         script: |
