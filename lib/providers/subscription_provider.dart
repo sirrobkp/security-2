@@ -6,8 +6,9 @@ import '../models/camera_config.dart';
 import 'auth_provider.dart';
 
 class SubscriptionProvider extends ChangeNotifier {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instanceFor(app: Firebase.app(),
-      databaseId: 'nixx', // Your new database ID
+  final FirebaseFirestore _firestore = FirebaseFirestore.instanceFor(
+    app: Firebase.app(),
+    databaseId: 'nixx', // Your designated database ID
   );
   bool _isProcessing = false;
   String? _errorMessage;
@@ -122,7 +123,7 @@ class SubscriptionProvider extends ChangeNotifier {
     );
   }
 
-  // Load current subscription - IMPROVED to always check Firestore
+  // Load current subscription - PROTECTED AGAINST PIGEON TYPE CAST ERRORS
   Future<void> loadSubscription(String userId) async {
     try {
       print('📦 Loading subscription for user: $userId');
@@ -137,9 +138,10 @@ class SubscriptionProvider extends ChangeNotifier {
         return;
       }
 
-      final userData = userDoc.data();
-      final subscriptionId = userData?['currentSubscriptionId'];
-      final isSubscribed = userData?['isSubscribed'] ?? false;
+      // SAFE MAP EXTRACTION: Explicitly casting out of the document layer to secure data types
+      final Map<String, dynamic> userData = Map<String, dynamic>.from(userDoc.data() ?? {});
+      final subscriptionId = userData['currentSubscriptionId'] as String?;
+      final isSubscribed = (userData['isSubscribed'] ?? false) as bool;
       
       print('📊 User data: isSubscribed=$isSubscribed, subscriptionId=$subscriptionId');
       
@@ -157,7 +159,10 @@ class SubscriptionProvider extends ChangeNotifier {
           .get();
       
       if (subDoc.exists) {
-        _currentSubscription = SubscriptionModel.fromJson(subDoc.data()!);
+        // SAFE MAP EXTRACTION: Guarding the full subscription document payload parsing
+        final Map<String, dynamic> subData = Map<String, dynamic>.from(subDoc.data() ?? {});
+        _currentSubscription = SubscriptionModel.fromJson(subData);
+        
         print('✅ Subscription loaded: ${_currentSubscription?.tier}');
         print('📊 Expiry: ${_currentSubscription?.expiryDate}');
         print('📊 Valid: ${_currentSubscription?.isValid}');

@@ -24,7 +24,7 @@ workflows:
           cd ..
       - name: Build iOS
         script: |
-          # 1. FIXED: Patch the underlying gRPC C++ template syntax errors before build
+          # Patch all copies of basic_seq.h across gRPC dependencies right before compiling
           echo "Patching gRPC C++ template syntax errors..."
           find ios/Pods -name "basic_seq.h" 2>/dev/null | while read -r TARGET_FILE; do
             if [ -f "$TARGET_FILE" ]; then
@@ -32,12 +32,7 @@ workflows:
             fi
           done
 
-          # 2. THE PERMANENT BYPASS: Append the compiler overrides directly into Flutter's native config files
-          echo "Injecting global non-modular header bypass into Flutter configuration..."
-          echo "CLANG_ALLOW_NON_MODULAR_INCLUDES_IN_FRAMEWORK_MODULES = YES" >> ios/Flutter/Generated.xcconfig
-          echo "OTHER_CFLAGS = \$(inherited) -Wno-non-modular-include-in-framework-module" >> ios/Flutter/Generated.xcconfig
-
-          # Fire the build
+          # Standard build pipeline execution
           flutter build ios --release --no-codesign
       - name: Create IPA
         script: |

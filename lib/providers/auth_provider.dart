@@ -12,9 +12,10 @@ import '../models/phone_number.dart';
 
 class AuthProvider extends ChangeNotifier {
   final FirebaseAuth _auth = FirebaseAuth.instance;
-  final FirebaseFirestore _firestore = FirebaseFirestore.instanceFor(app: Firebase.app(),
-      databaseId: 'nixx', // Your new database ID
-    );
+  final FirebaseFirestore _firestore = FirebaseFirestore.instanceFor(
+    app: Firebase.app(),
+    databaseId: 'nixx', // Your designated database ID
+  );
   final FirebaseStorage _storage = FirebaseStorage.instance;
   final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
 
@@ -71,7 +72,7 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  // Load user data from Firestore
+  // Load user data from Firestore - BULLETPROOF CHANNELS FIX
   Future<void> _loadUserData(String uid) async {
     try {
       print('📦 Loading user data from Firestore for: $uid');
@@ -82,24 +83,25 @@ class AuthProvider extends ChangeNotifier {
           .get(const GetOptions(source: Source.server));
       
       if (doc.exists) {
-        final data = doc.data()!;
+        // DEFENSIVE FIX: Explicitly cast the map payload to handle old Pigeon dynamic decoding mismatches
+        final Map<String, dynamic> data = Map<String, dynamic>.from(doc.data() ?? {});
         print('📊 Firestore data found: $data');
         
         _currentUser = UserModel(
-          uid: data['uid'] ?? uid,
-          email: data['email'] ?? '',
-          displayName: data['displayName'],
-          photoURL: data['photoURL'],
-          phoneNumber: data['phoneNumber'],
-          isSubscribed: data['isSubscribed'] ?? false,
+          uid: (data['uid'] ?? uid) as String,
+          email: (data['email'] ?? '') as String,
+          displayName: data['displayName'] as String?, // Force clear String boundary rules
+          photoURL: data['photoURL'] as String?,       // Force clear String boundary rules
+          phoneNumber: data['phoneNumber'] as String?, // Force clear String boundary rules
+          isSubscribed: (data['isSubscribed'] ?? false) as bool,
           subscriptionExpiry: data['subscriptionExpiry'] != null
-              ? DateTime.tryParse(data['subscriptionExpiry'])
+              ? DateTime.tryParse(data['subscriptionExpiry'] as String)
               : null,
           emergencyContacts: (data['emergencyContacts'] as List? ?? [])
-              .map((e) => PhoneNumber.fromJson(e as Map<String, dynamic>))
+              .map((e) => PhoneNumber.fromJson(Map<String, dynamic>.from(e as Map)))
               .where((e) => e.id.isNotEmpty)
               .toList(),
-          settings: data['settings'] ?? {},
+          settings: Map<String, dynamic>.from(data['settings'] as Map? ?? {}),
         );
         print('✅ User loaded from Firestore: ${_currentUser?.displayName ?? 'No name'}');
         _isAuthenticated = true;
@@ -142,7 +144,7 @@ class AuthProvider extends ChangeNotifier {
     } catch (e) {
       print('❌ Error loading user data: $e');
       
-      // Pigeon error recovery - try to get user from Auth
+      // Pigeon error recovery - fallback system left perfectly intact
       final user = _auth.currentUser;
       if (user != null && user.uid == uid) {
         print('⚠️ Using Auth data as fallback');
@@ -162,7 +164,7 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  // Sign Up - FIXED VERSION with proper Firestore saving
+  // Sign Up - FIXED VERSION with safe map allocations
   Future<bool> signUp({
     required String email,
     required String password,
@@ -235,7 +237,7 @@ class AuthProvider extends ChangeNotifier {
           print('❌ Firestore attempt ${i + 1} failed: $e');
           if (i < 2) {
             print('⏳ Waiting before retry...');
-            await Future.delayed(Duration(seconds: 2));
+            await Future.delayed(const Duration(seconds: 2));
           }
         }
       }
@@ -283,7 +285,7 @@ class AuthProvider extends ChangeNotifier {
       print('❌ Unexpected error: $e');
       print('❌ Error type: ${e.runtimeType}');
       
-      // PIGEON ERROR RECOVERY
+      // PIGEON ERROR RECOVERY - Kept safe and ready for any unhandled serialization runtime edge-cases
       if (e.toString().contains('Pigeon') || e.toString().contains('type cast')) {
         print('⚠️ Pigeon error detected - attempting recovery');
         await Future.delayed(const Duration(seconds: 3));
@@ -292,7 +294,6 @@ class AuthProvider extends ChangeNotifier {
         if (user != null) {
           print('✅ Found user after Pigeon error: ${user.uid}');
           
-          // Try to save to Firestore one more time
           final newUser = UserModel(
             uid: user.uid,
             email: email,
@@ -365,7 +366,7 @@ class AuthProvider extends ChangeNotifier {
     } catch (e) {
       print('❌ Unexpected error: $e');
       
-      // PIGEON ERROR RECOVERY
+      // PIGEON ERROR RECOVERY DURING SIGN IN
       if (e.toString().contains('Pigeon') || e.toString().contains('type cast')) {
         print('⚠️ Pigeon error during signin - attempting recovery');
         await Future.delayed(const Duration(seconds: 2));
