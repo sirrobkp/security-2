@@ -24,30 +24,20 @@ workflows:
           cd ..
       - name: Build iOS
         script: |
-          # DYNAMIC COPIER WATCHER: Runs concurrently to fix file imports as they assemble in memory
-          (
-            echo "Starting bulletproof background file-modification monitor..."
-            for i in {1..45}; do
-              # 1. Keep the working C++ template patch alive for gRPC
-              find ios/Pods -name "basic_seq.h" 2>/dev/null | while read -r TARGET_FILE; do
-                if grep -q 'Traits::template CallSeqFactory(' "$TARGET_FILE"; then
-                  sed -i '' 's/Traits::template CallSeqFactory(/Traits::template CallSeqFactory<>(/' "$TARGET_FILE"
-                  echo "Patched gRPC template in workspace: $TARGET_FILE"
-                fi
-              done
+          # 1. FIXED: Patch the underlying gRPC C++ template syntax errors before build
+          echo "Patching gRPC C++ template syntax errors..."
+          find ios/Pods -name "basic_seq.h" 2>/dev/null | while read -r TARGET_FILE; do
+            if [ -f "$TARGET_FILE" ]; then
+              sed -i '' 's/Traits::template CallSeqFactory(/Traits::template CallSeqFactory<>(/' "$TARGET_FILE"
+            fi
+          done
 
-              # 2. Hard-patch the App Check header everywhere (both cache and output build workspace)
-              find /Users/builder/.pub-cache ios/Pods -name "FLTAppCheckProvider.h" 2>/dev/null | while read -r HEADER_FILE; do
-                if grep -q '#import "Firebase.h"' "$HEADER_FILE"; then
-                  sed -i '' 's/#import "Firebase.h"/@import Firebase;/' "$HEADER_FILE"
-                  echo "Successfully caught and patched header file module: $HEADER_FILE"
-                fi
-              done
-              sleep 1
-            done
-          ) &
+          # 2. THE PERMANENT BYPASS: Append the compiler overrides directly into Flutter's native config files
+          echo "Injecting global non-modular header bypass into Flutter configuration..."
+          echo "CLANG_ALLOW_NON_MODULAR_INCLUDES_IN_FRAMEWORK_MODULES = YES" >> ios/Flutter/Generated.xcconfig
+          echo "OTHER_CFLAGS = \$(inherited) -Wno-non-modular-include-in-framework-module" >> ios/Flutter/Generated.xcconfig
 
-          # Execute the build pipeline immediately
+          # Fire the build
           flutter build ios --release --no-codesign
       - name: Create IPA
         script: |
