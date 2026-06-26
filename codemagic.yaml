@@ -24,28 +24,30 @@ workflows:
           cd ..
       - name: Build iOS
         script: |
-          # 1. FIX: Loop through and patch EVERY copy of basic_seq.h across all gRPC dependencies
-          echo "Searching for and patching all gRPC C++ template syntax errors..."
-          find ios/Pods -name "basic_seq.h" | while read -r TARGET_FILE; do
-            if [ -f "$TARGET_FILE" ]; then
-              echo "Patching: $TARGET_FILE"
-              sed -i '' 's/Traits::template CallSeqFactory(/Traits::template CallSeqFactory<>(/' "$TARGET_FILE"
-            fi
-          done
+          # 1. RUNTIME REWRITE FILTER: Wait for Flutter to copy dependencies, then instantly modify them in place
+          (
+            echo "Starting continuous background file patch monitor..."
+            for i in {1..30}; do
+              # Patch the C++ template bugs if they pop back up
+              find ios/Pods -name "basic_seq.h" 2>/dev/null | while read -r TARGET_FILE; do
+                if grep -q 'Traits::template CallSeqFactory(' "$TARGET_FILE"; then
+                  sed -i '' 's/Traits::template CallSeqFactory(/Traits::template CallSeqFactory<>(/' "$TARGET_FILE"
+                  echo "Background monitor successfully patched C++ template: $TARGET_FILE"
+                fi
+              done
 
-          # 2. BRUTE FORCE FIX: Rewrite the legacy non-modular import inside firebase_app_check package
-          echo "Patching non-modular header issue inside firebase_app_check plugin..."
-          APP_CHECK_HEADER=$(find /Users/builder/.pub-cache/hosted/pub.dev -name "FLTAppCheckProvider.h" 2>/dev/null | head -n 1)
-          if [ -f "$APP_CHECK_HEADER" ]; then
-            echo "Found file at: $APP_CHECK_HEADER"
-            # Swap out legacy quote-include for modern modular framework import syntax
-            sed -i '' 's/#import "Firebase.h"/@import Firebase;/' "$APP_CHECK_HEADER"
-            echo "Successfully patched non-modular import string!"
-          else
-            echo "Warning: Could not locate FLTAppCheckProvider.h in pub cache"
-          fi
+              # Patch the non-modular header issue inside the active build workspace
+              find ios/Pods -name "FLTAppCheckProvider.h" 2>/dev/null | while read -r HEADER_FILE; do
+                if grep -q '#import "Firebase.h"' "$HEADER_FILE"; then
+                  sed -i '' 's/#import "Firebase.h"/@import Firebase;/' "$HEADER_FILE"
+                  echo "Background monitor successfully patched app check module import: $HEADER_FILE"
+                fi
+              done
+              sleep 2
+            done
+          ) &
 
-          # Fire the build
+          # Fire the build immediately while our monitor runs concurrently
           flutter build ios --release --no-codesign
       - name: Create IPA
         script: |
