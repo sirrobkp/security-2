@@ -32,9 +32,9 @@ workflows:
             fi
           done
 
-          # FORCE INJECTION: Write properties directly to the configuration block to kill the background race condition
-          echo "COMPILER_INDEX_STORE_ENABLE = NO" >> ios/Flutter/Generated.xcconfig
-          echo "XCODE_BYPASS_SPM_MIRRORING = YES" >> ios/Flutter/Generated.xcconfig
+          # PERSISTENT OVERRIDE: Write to Release.xcconfig which Flutter does not clear out
+          echo "COMPILER_INDEX_STORE_ENABLE = NO" >> ios/Flutter/Release.xcconfig
+          echo "XCODE_BYPASS_SPM_MIRRORING = YES" >> ios/Flutter/Release.xcconfig
           
           # Standard build pipeline execution
           flutter build ios --release --no-codesign
