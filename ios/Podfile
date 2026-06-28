@@ -1,7 +1,6 @@
-$FirebaseSDKVersion = '10.25.0'
-
 source 'https://github.com/CocoaPods/Specs.git'
-platform :ios, '14.0'
+# Raised to 15.0 to satisfy modern Firebase & file-picker SPM package dependencies
+platform :ios, '15.0'
 
 ENV['COCOAPODS_DISABLE_STATS'] = 'true'
 
@@ -55,7 +54,8 @@ post_install do |installer|
     end
 
     target.build_configurations.each do |config|
-      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '14.0'
+      # Force all target components to match the iOS 15.0 compilation baseline
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.0'
     end
   end
 end
