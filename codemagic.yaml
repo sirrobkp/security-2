@@ -32,8 +32,8 @@ workflows:
             fi
           done
 
-          # Standard build pipeline execution
-          flutter build ios --release --no-codesign
+          # Standard build pipeline execution with background index sync bypassed
+          flutter build ios --release --no-codesign --extra-xcodebuild-properties="COMPILER_INDEX_STORE_ENABLE=NO,XCODE_BYPASS_SPM_MIRRORING=YES"
       - name: Create IPA
         script: |
           mkdir -p build/ios/ipa
