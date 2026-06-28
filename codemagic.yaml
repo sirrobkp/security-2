@@ -24,19 +24,7 @@ workflows:
           cd ..
       - name: Build iOS
         script: |
-          # Patch all copies of basic_seq.h across gRPC dependencies right before compiling
-          echo "Patching gRPC C++ template syntax errors..."
-          find ios/Pods -name "basic_seq.h" 2>/dev/null | while read -r TARGET_FILE; do
-            if [ -f "$TARGET_FILE" ]; then
-              sed -i '' 's/Traits::template CallSeqFactory(/Traits::template CallSeqFactory<>(/' "$TARGET_FILE"
-            fi
-          done
-
-          # PERSISTENT OVERRIDE: Write to Release.xcconfig which Flutter does not clear out
-          echo "COMPILER_INDEX_STORE_ENABLE = NO" >> ios/Flutter/Release.xcconfig
-          echo "XCODE_BYPASS_SPM_MIRRORING = YES" >> ios/Flutter/Release.xcconfig
-          
-          # Standard build pipeline execution
+          # Pure, unforced standard build pipeline
           flutter build ios --release --no-codesign
       - name: Create IPA
         script: |
