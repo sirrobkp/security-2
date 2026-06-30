@@ -177,7 +177,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                       if (subscriptionProvider.hasActiveSubscription) ...[
                                         const SizedBox(height: 4),
                                         Text(
-                                          '${subscriptionProvider.maxAllowedCameras} Camera${subscriptionProvider.maxAllowedCameras > 1 ? 's' : ''}',
+                                          'Premium Customer',
                                           style: TextStyle(
                                             color: Colors.white.withOpacity(0.9),
                                             fontSize: 12,

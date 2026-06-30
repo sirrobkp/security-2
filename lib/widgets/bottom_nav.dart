@@ -34,7 +34,7 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
     {
       'id': 'alerts', 
       'icon_regular': LucideIcons.bell, 
-      'icon_filled': FluentIcons.alert_12_filled, 
+      'icon_filled': LucideIcons.bell, 
       'label': 'Alerts',
     },
     {
@@ -45,8 +45,8 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
     },
     {
       'id': 'upgrade', 
-      'icon_regular': FluentIcons.crown_16_regular,
-      'icon_filled': FluentIcons.crown_16_filled,
+      'icon_regular': LucideIcons.crown,
+      'icon_filled': LucideIcons.crown,
       'label': 'Upgrade',
     },
   ];

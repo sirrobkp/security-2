@@ -136,7 +136,7 @@ class ProfileHeader extends StatelessWidget {
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          maxCameras > 0 ? '$tierName • $maxCameras Camera${maxCameras > 1 ? 's' : ''}' : tierName,
+                          maxCameras > 0 ? '$tierName • Subscribed' : tierName,
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 10,

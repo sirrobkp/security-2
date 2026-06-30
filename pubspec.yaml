@@ -16,7 +16,6 @@ dependencies:
   flutter_svg: ^2.0.9
   fluentui_system_icons: ^1.1.273
 
-  
   # State Management
   provider: ^6.1.1
   
@@ -35,7 +34,6 @@ dependencies:
   proximity_sensor: ^1.1.0
   geolocator: ^14.0.3
   geocoding: ^4.0.0
-  
 
   # Networking
   http: ^1.2.0
@@ -68,13 +66,10 @@ dependencies:
   firebase_storage: ^13.4.3
   firebase_app_check: ^0.4.5
   
-  
   # UI Enhancements
   google_sign_in: ^7.2.0
   flutter_facebook_auth: ^7.1.7
   local_auth: ^3.0.1
-  
-
   
   # State Management
   flutter_secure_storage: ^10.3.1
@@ -84,6 +79,14 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  # Tool used to dynamically overwrite Xcode asset catalog layouts
+  flutter_launcher_icons: ^0.13.1
+
+# Dedicated Launcher Icons Deployment Ruleset
+flutter_launcher_icons:
+  android: false
+  ios: true
+  image_path: "assets/images/app_icon.png"
 
 flutter:
   uses-material-design: true
