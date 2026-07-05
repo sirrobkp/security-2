@@ -26,7 +26,6 @@ class AppState extends ChangeNotifier {
   final Map<String, bool> _detectionSettings = {
     'motion': true,
     'fire': true,
-    // 'weapon': true,
   };
   
   SecuritySettings _securitySettings = SecuritySettings();

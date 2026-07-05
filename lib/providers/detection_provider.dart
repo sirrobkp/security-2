@@ -166,6 +166,20 @@ class DetectionProvider extends ChangeNotifier {
       print('❌ Failed to stop camera stream: $e');
     }
   }
+   // Add these methods to DetectionProvider class
+
+  // void setSosEnabled(bool enabled) {
+  //   _sosEnabled = enabled;
+  //   _appState?.setSosEnabled(enabled);
+  //   _streetModeService.setSosEnabled(enabled);
+  //   notifyListeners();
+  // }
+
+  void setPocketDetection(bool enabled) {
+    _appState?.setPocketDetection(enabled);
+    _streetModeService.setPocketDetectionEnabled(enabled);
+    notifyListeners();
+  }
 
   void startDetection() {
     if (!_isCameraStarted) {

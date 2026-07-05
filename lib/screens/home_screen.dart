@@ -28,24 +28,18 @@ class _HomeScreenState extends State<HomeScreen> {
       final detectionProvider = context.read<DetectionProvider>();
       final appState = context.read<AppState>();
       
-      // Initialize services
+      // Initialize services (but DON'T start camera or detection)
       await detectionProvider.initializeServices();
       detectionProvider.setAppState(appState);
       
-      // Load detection models FIRST
+      // Load detection models
       await detectionProvider.initializeModels();
       
-      // Initialize camera
+      // ONLY initialize camera (doesn't start stream)
       await detectionProvider.initCamera();
       
-      // Auto-start camera and detection if in home mode
-      if (appState.isHomeMode) {
-        await detectionProvider.startCamera();
-        detectionProvider.startDetection();
-      } else if (appState.isStreetMode) {
-        await detectionProvider.startCamera();
-        // Street mode uses sensors, not camera detection
-      }
+      // REMOVED: Auto-start camera and detection
+      // User must click "Start Camera" button in settings
     });
   }
 
@@ -111,11 +105,10 @@ class _HomeScreenState extends State<HomeScreen> {
         return const AlertsTab();
       case 'settings':
         return const SettingsTab();
-      case 'upgrade':  
-        return SubscriptionGuard(
-          requiresSubscription: false,
-          child: const UpgradeScreen(), // You'll need to create this or reuse the plan selection
-        );
+      case 'upgrade':
+        return const UpgradeScreen();
+      case 'chat':
+        return const ProfileScreen();
       default:
         return const MonitorTab();
     }

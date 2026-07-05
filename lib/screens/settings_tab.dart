@@ -164,12 +164,10 @@ class _SettingsTabState extends State<SettingsTab> {
                         },
                       ),
                       const SizedBox(height: 16),
-                      // REPLACED: Motion Detection toggle (was Intrusion Detection)
                       _buildToggle('Motion Detection', 'Detect person movement',
                         appState.detectionSettings['motion'] ?? true,
                         () => detectionProvider.toggleDetectionSetting('motion')),
                       const SizedBox(height: 16),
-                      // REPLACED: Fire Detection toggle (kept)
                       _buildToggle('Fire Detection', 'Detect fire in camera view',
                         appState.detectionSettings['fire'] ?? true,
                         () => detectionProvider.toggleDetectionSetting('fire')),
@@ -179,7 +177,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 const SizedBox(height: 20),
               ],
 
-              // Street Mode Settings - Info cards instead of toggles
+              // Street Mode Settings - WITH TOGGLES ADDED BACK
               if (appState.isStreetMode) ...[
                 _buildSection(
                   icon: LucideIcons.radar,
@@ -197,12 +195,22 @@ class _SettingsTabState extends State<SettingsTab> {
                           detectionProvider.setPanicThreshold(value);
                         },
                       ),
-                      const SizedBox(height: 20),
-                      // SOS Info Card
+                      const SizedBox(height: 16),
+                      // // SOS Alert Toggle - ADDED BACK
+                      // _buildToggle('SOS Alert', 'Press volume button 3 times to send emergency SOS',
+                      //   appState.sosEnabled,
+                      //   () => detectionProvider.setSosEnabled(!appState.sosEnabled)),
+                      // const SizedBox(height: 16),
+                      // Pocket Detection Toggle - ADDED BACK
+                      _buildToggle('Pocket Detection', 'Auto-adjust sensitivity when phone is in pocket',
+                        appState.securitySettings.pocketDetectionEnabled,
+                        () => detectionProvider.setPocketDetection(!appState.securitySettings.pocketDetectionEnabled)),
+                      const SizedBox(height: 16),
+                      // SOS Info Card (extra info)
                       _buildInfoCard(
                         icon: Icons.sos,
                         iconColor: const Color(0xFFef4444),
-                        title: 'SOS Alert',
+                        title: 'SOS Alert Info',
                         description: 'Press the volume button 3 times quickly to trigger an emergency SOS alert. This will send your location and an audio recording to your emergency contacts.',
                         steps: [
                           'Press Volume Down 3 times within 1.5 seconds',
@@ -211,11 +219,11 @@ class _SettingsTabState extends State<SettingsTab> {
                         ],
                       ),
                       const SizedBox(height: 16),
-                      // Pocket Detection Info Card
+                      // Pocket Detection Info Card (extra info)
                       _buildInfoCard(
                         icon: LucideIcons.shieldAlert,
                         iconColor: const Color(0xFF22c55e),
-                        title: 'Pocket Detection',
+                        title: 'Pocket Detection Info',
                         description: 'Automatically detects when your phone is in your pocket and adjusts alarm behavior to prevent false alarms.',
                         steps: [
                           'Press Volume Down 2 times quickly to manually mute/unmute alarm',
@@ -229,7 +237,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 const SizedBox(height: 20),
               ],
 
-              // Alert Settings - Simplified with toggle only
+              // Alert Settings
               _buildSection(
                 icon: Icons.notifications,
                 iconColor: const Color(0xFFef4444),
@@ -473,7 +481,7 @@ class _SettingsTabState extends State<SettingsTab> {
               ),
               const SizedBox(height: 20),
 
-              // Detection Settings - REPLACED with Motion and Fire only
+              // Detection Settings
               _buildSection(
                 icon: Icons.shield_outlined,
                 iconColor: const Color(0xFFa855f7),
