@@ -34,6 +34,7 @@ class StreetModeService {
   // Simple proximity-based theft detection
   bool _wasInPocket = false;
   bool _isInitialized = false;
+  bool _isProcessingTheft = false; // CRITICAL FIX: Debounce flag to prevent hardware/UI event loop locks
   
   // Thresholds
   double _panicThreshold = 15.0;
@@ -88,9 +89,13 @@ class StreetModeService {
           String pocketState = (distance != 0) ? "IN POCKET" : "OUT OF POCKET";
           print('📱 Proximity changed: value=$distance ($pocketState)');
           
-          if (_pocketDetectionEnabled && !_wasManuallyMuted) {
-            _checkTheftDetection();
-          }
+          // CRITICAL IOS SAFETY PRODUCER: Offload business logic check away from the 
+          // immediate hardware sensor event thread to protect screen waking.
+          Future.delayed(Duration.zero, () {
+            if (_pocketDetectionEnabled && !_wasManuallyMuted) {
+              _checkTheftDetection();
+            }
+          });
           
           _lastProximityValue = distance;
         });
@@ -138,13 +143,15 @@ class StreetModeService {
   
   // Proximity-based theft detection (automatic)
   void _checkTheftDetection() {
+    // Drop execution immediately if we are currently mid-alert callback frame loop
+    if (_isProcessingTheft) return;
+
     // Debug logging
     print('🔴🔴🔴 _checkTheftDetection() WAS CALLED! 🔴🔴🔴');
     print('🔴 _wasInPocket = $_wasInPocket');
     print('🔴 _proximityValue = $_proximityValue');
     
     // FIXED: For your real phone: 0 = OUT of pocket (far), !=0 = IN pocket (near)
-    // So isNowInPocket is true when value is NOT zero
     bool isNowInPocket = (_proximityValue != 0);
     bool isNowOutOfPocket = (_proximityValue == 0);
     
@@ -154,16 +161,21 @@ class StreetModeService {
     
     // THEFT DETECTED: Phone was just taken OUT of pocket (was in pocket, now out)
     if (_wasInPocket && isNowOutOfPocket) {
+      _isProcessingTheft = true; // Lock the execution gate to block sensor flicker
       print('🚨🚨🚨 PHONE REMOVED FROM POCKET - THEFT ALERT! 🚨🚨🚨');
       
       _wasManuallyMuted = false;
       _setAlarmMuted(false);
       
-      // Trigger callbacks
-      print('🔴 Calling onTheftDetected callback...');
-      onTheftDetected?.call();
-      print('🔴 Calling onPanicDetected callback...');
-      onPanicDetected?.call();
+      // CRITICAL HARDWARE ISOLATION: Runs the massive UI callback changes completely 
+      // safe inside the next rendering cycle so the iOS/Android hardware can clear its screen states.
+      Future.microtask(() {
+        print('🔴 Calling onTheftDetected callback...');
+        onTheftDetected?.call();
+        print('🔴 Calling onPanicDetected callback...');
+        onPanicDetected?.call();
+        _isProcessingTheft = false; // Open gate back up once callbacks safely clear
+      });
     } else {
       print('📱 No theft detected: condition not met');
     }
@@ -267,5 +279,5 @@ class StreetModeService {
   
   void dispose() {
     stopMonitoring();
-  }
+  } 
 }

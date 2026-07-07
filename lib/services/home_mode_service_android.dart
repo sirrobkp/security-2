@@ -3,14 +3,31 @@ import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:camera/camera.dart';
 
+// FIX: Moved to a top-level function outside the class so the background Isolate context can resolve it safely.
+void _isolateEntryPoint(SendPort mainSendPort) {
+  final receivePort = ReceivePort();
+  mainSendPort.send(receivePort.sendPort);
+  
+  final worker = _MotionDetectorWorker();
+  
+  receivePort.listen((message) {
+    if (message is Map) {
+      final result = worker.processFrame(message);
+      if (result != null) {
+        mainSendPort.send(result);
+      }
+    }
+  });
+}
+
 class HomeModeService {
   bool _isMotionDetected = false;
   bool _alertTriggered = false;
   
-  // Real-world security thresholds calibrated for 1-4 meters distance
-  double _motionThreshold = 3.0;               
-  static const double PERSON_MOTION_THRESHOLD = 2.5; 
-  static const double SMALL_MOTION_THRESHOLD = 0.8;  
+  // Base thresholds matched to your reference architecture
+  double _motionThreshold = 25.0;
+  static const double PERSON_MOTION_THRESHOLD = 15.0;
+  static const double SMALL_MOTION_THRESHOLD = 8.0;
   
   // CRITICAL FIX: Disabled by default so it NEVER runs automatically on app launch
   bool _motionDetectionEnabled = false;
@@ -19,13 +36,13 @@ class HomeModeService {
   // Arming state management (1-minute setup grace period)
   bool _isArming = false;
   DateTime? _armedTime;
-  static const int ARMING_DELAY_SECONDS = 60; // 1-minute setup rest period
+  static const int ARMING_DELAY_SECONDS = 60; 
+  Function(int secondsLeft)? onArmingCountdown; 
   
-  // Time-based throttling (Target: ~5 frames per second)
-  int _lastProcessedTimestamp = 0;
-  static const int PROCESSING_INTERVAL_MS = 200; 
+  int _frameCounter = 0;
+  static const int PROCESS_EVERY_N_FRAMES = 4; 
   
-  DateTime _lastAlertTime = DateTime.now();
+  DateTime _lastAlertTime = DateTime.now().subtract(const Duration(seconds: 10));
   static const int ALERT_COOLDOWN_SECONDS = 5;
   
   SendPort? _isolateSendPort;
@@ -35,7 +52,6 @@ class HomeModeService {
   
   Function(bool hasMotion)? onMotionDetected;
   Function(List<Map<String, dynamic>> detections)? onObjectsDetected;
-  Function(int secondsLeft)? onArmingCountdown; // Callback to show countdown in UI if wanted
   
   bool get isMotionDetected => _isMotionDetected;
   bool get isMotionDetectionEnabled => _motionDetectionEnabled;
@@ -43,12 +59,10 @@ class HomeModeService {
   bool get isYoloReady => true;
   
   Future<void> initialize() async {
-    print('✅ Home Mode Service spinning up background isolate infrastructure...');
+    print('✅ Home Mode Service initializing with raw YUV data transfer...');
     await _startIsolate();
-    // System sits dormant here until armService() is explicitly called by your UI
   }
   
-  /// Call this when the user toggles the switch on in the settings screen
   void armService() {
     if (_motionDetectionEnabled || _isArming) return;
     
@@ -58,7 +72,6 @@ class HomeModeService {
     
     print('⏳ Security System Arming: 60-second setup delay started.');
     
-    // Optional: Creates a tick countdown timer you can hook into your UI text
     Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!_isArming) {
         timer.cancel();
@@ -77,7 +90,6 @@ class HomeModeService {
     });
   }
   
-  /// Call this when the user toggles the switch off in the settings screen
   void disarmService() {
     print('🔓 System Disarmed.');
     _motionDetectionEnabled = false;
@@ -89,9 +101,15 @@ class HomeModeService {
   Future<void> _startIsolate() async {
     try {
       _receivePort = ReceivePort();
-      _isolate = await Isolate.spawn(_isolateEntryPoint, _receivePort!.sendPort, debugName: 'motion_detector');
+      
+      _isolate = await Isolate.spawn(
+        _isolateEntryPoint,
+        _receivePort!.sendPort,
+        debugName: 'motion_detector',
+      );
       
       final completer = Completer<SendPort>();
+      
       _receivePort!.listen((message) {
         if (message is SendPort) {
           completer.complete(message);
@@ -102,41 +120,31 @@ class HomeModeService {
       
       _isolateSendPort = await completer.future;
       _isIsolateReady = true;
-      print('✅ Ultra-low CPU motion isolate ready.');
+      print('✅ Motion detection isolate started successfully');
+      
     } catch (e) {
       print('❌ Failed to start isolate: $e');
       _isIsolateReady = false;
     }
   }
   
-  static void _isolateEntryPoint(SendPort mainSendPort) {
-    final receivePort = ReceivePort();
-    mainSendPort.send(receivePort.sendPort);
-    final worker = _MotionDetectorWorker();
-    
-    receivePort.listen((message) {
-      if (message is Map) {
-        final result = worker.processFrame(message);
-        if (result != null) mainSendPort.send(result);
-      }
-    });
-  }
-  
   void _handleIsolateResult(Map result) {
-    if (result['type'] == 'motion_result') {
-      final data = result['data'];
-      _processMotionResult(
-        data['hasMotion'] as bool, 
-        data['motionPercentage'] as double, 
-        data['isPersonMotion'] as bool, 
-        data['isSignificantMotion'] as bool
-      );
+    final type = result['type'] as String?;
+    final data = result['data'];
+    
+    if (type == 'motion_result') {
+      final hasMotion = data['hasMotion'] as bool;
+      final motionPercentage = data['motionPercentage'] as double;
+      final isPersonMotion = data['isPersonMotion'] as bool;
+      final isSignificantMotion = data['isSignificantMotion'] as bool;
+      
+      _processMotionResult(hasMotion, motionPercentage, isPersonMotion, isSignificantMotion);
     }
   }
   
   void _processMotionResult(bool hasMotion, double motionPercentage, bool isPersonMotion, bool isSignificantMotion) {
     if (hasMotion) {
-      print('🎥 Motion: ${motionPercentage.toStringAsFixed(1)}% | Significant: $isSignificantMotion | Person-sized: $isPersonMotion');
+      print('🎥 Motion: ${motionPercentage.toStringAsFixed(1)}% | Significant: $isSignificantMotion | Distance-Normalized Person: $isPersonMotion');
     }
     
     if (isPersonMotion && !_alertTriggered) {
@@ -146,13 +154,17 @@ class HomeModeService {
         _lastAlertTime = now;
         _alertTriggered = true;
         
-        onObjectsDetected?.call([{
+        final detection = {
           'label': 'person',
           'confidence': 0.95,
           'bbox': [0.0, 0.0, 1.0, 1.0],
-        }]);
+        };
         
-        Future.delayed(const Duration(seconds: ALERT_COOLDOWN_SECONDS), () => _alertTriggered = false);
+        onObjectsDetected?.call([detection]);
+        
+        Future.delayed(const Duration(seconds: ALERT_COOLDOWN_SECONDS), () {
+          _alertTriggered = false;
+        });
       }
     }
     
@@ -161,28 +173,60 @@ class HomeModeService {
       onMotionDetected?.call(_isMotionDetected);
     }
     
-    if (!hasMotion) _alertTriggered = false;
+    if (!hasMotion) {
+      _alertTriggered = false;
+    }
   }
   
   bool detectMotion(CameraImage cameraImage) {
-    // Blocks processing if disabled OR if we are still within the 1-minute setup period
-    if (!_motionDetectionEnabled || _isArming) {
+    if (!_motionDetectionEnabled && !_isArming) {
       return false;
     }
     
-    final int currentTime = DateTime.now().millisecondsSinceEpoch;
-    if (currentTime - _lastProcessedTimestamp < PROCESSING_INTERVAL_MS) {
+    _frameCounter++;
+    if (_frameCounter % PROCESS_EVERY_N_FRAMES != 0) {
       return _isMotionDetected;
     }
-    _lastProcessedTimestamp = currentTime;
     
     if (_isIsolateReady && _isolateSendPort != null) {
-      final deepCopyYBytes = Uint8List.fromList(cameraImage.planes[0].bytes);
+      final plane = cameraImage.planes[0];
+      final int width = cameraImage.width;
+      final int height = cameraImage.height;
+      final int rowStride = plane.bytesPerRow;
+      
+      Uint8List cleanYBytes;
+      
+      // ANDROID STRIDE ALIGNMENT FIX: Drop hidden hardware padding bytes if they exist
+      if (rowStride == width) {
+        // Fast path: No padding present (Matches your original direct-copy memory logic)
+        cleanYBytes = Uint8List.fromList(plane.bytes);
+      } else {
+        // Safe path: Strips out Android row padding so index mapping inside the isolate doesn't shift
+        cleanYBytes = Uint8List(width * height);
+        final Uint8List rawBytes = plane.bytes;
+        
+        int targetOffset = 0;
+        int sourceOffset = 0;
+        
+        for (int row = 0; row < height; row++) {
+          cleanYBytes.setRange(
+            targetOffset, 
+            targetOffset + width, 
+            rawBytes, 
+            sourceOffset
+          );
+          targetOffset += width;
+          sourceOffset += rowStride; 
+        }
+      }
       
       _isolateSendPort!.send({
         'type': 'detect_motion',
-        'yBytes': deepCopyYBytes,
+        'yBytes': cleanYBytes,
+        'width': width,
+        'height': height,
         'motionThreshold': _motionThreshold,
+        'isMutedWarmup': _isArming, 
       });
     }
     return _isMotionDetected;
@@ -201,14 +245,17 @@ class HomeModeService {
   void setMotionThreshold(double threshold) {
     _motionThreshold = threshold;
     if (_isIsolateReady && _isolateSendPort != null) {
-      _isolateSendPort!.send({'type': 'set_threshold', 'threshold': threshold});
+      _isolateSendPort!.send({
+        'type': 'set_threshold',
+        'threshold': threshold,
+      });
     }
   }
   
   void reset() {
     _isMotionDetected = false;
     _alertTriggered = false;
-    _lastProcessedTimestamp = 0;
+    _frameCounter = 0;
   }
   
   void dispose() {
@@ -220,24 +267,19 @@ class HomeModeService {
 
 class _MotionDetectorWorker {
   Uint8List? _previousYPlane;
-  bool _isStabilized = false; 
-  double _motionThreshold = 3.0;
   
   Map? processFrame(Map message) {
     final type = message['type'] as String?;
     
-    if (type == 'set_threshold') {
-      _motionThreshold = message['threshold'] as double;
-      return null;
-    }
-    
     if (type == 'detect_motion') {
       final currentYPlane = message['yBytes'] as Uint8List;
-      final double threshold = message['motionThreshold'] as double? ?? _motionThreshold;
+      final width = message['width'] as int;
+      final height = message['height'] as int;
+      final motionThreshold = message['motionThreshold'] as double? ?? 25.0;
+      final bool isMutedWarmup = message['isMutedWarmup'] as bool? ?? false;
       
       if (_previousYPlane == null || _previousYPlane!.length != currentYPlane.length) {
         _previousYPlane = Uint8List.fromList(currentYPlane);
-        _isStabilized = false; 
         return null;
       }
       
@@ -245,38 +287,51 @@ class _MotionDetectorWorker {
       int significantChangedPixels = 0;
       int totalSamples = 0;
       
+      const int stride = 8;
       final int len = currentYPlane.length;
-      for (int i = 0; i < len; i += 12) {
+      
+      for (int i = 0; i < len; i += stride) {
         final int diff = (currentYPlane[i] - _previousYPlane![i]).abs();
         
-        if (diff > 50) { // Noise floor buffer
+        if (diff > 25) { 
           changedPixels++;
-          if (diff > 85) {
+          if (diff > 65) { 
             significantChangedPixels++;
           }
         }
         totalSamples++;
       }
       
-      _previousYPlane = Uint8List.fromList(currentYPlane);
-      
-      if (!_isStabilized) {
-        _isStabilized = true;
-        return null; 
-      }
-      
       final percentage = (changedPixels / totalSamples) * 100;
       final significantPercentage = (significantChangedPixels / totalSamples) * 100;
       
-      final hasMotion = percentage > threshold;
-      final isSignificantMotion = significantPercentage > HomeModeService.SMALL_MOTION_THRESHOLD;
-      final isPersonMotion = hasMotion && isSignificantMotion && percentage > HomeModeService.PERSON_MOTION_THRESHOLD;
+      // FIX: DYNAMIC BASELINE LOCK
+      // Stops the background map from updating when a moving object is present.
+      // This stops you from turning into the "new background" and forcing an alert only when you step away.
+      if (percentage < 15.0 || isMutedWarmup) {
+        _previousYPlane = Uint8List.fromList(currentYPlane);
+      }
+      
+      if (isMutedWarmup) {
+        return null;
+      }
+      
+      // FIX: LONG RANGE NORMALIZATION
+      // Scales small localized pixel variations from distant subjects up into your core threshold parameter targets.
+      double normalizedPercentage = percentage;
+      if (percentage >= 2.5 && percentage < 15.0) {
+        normalizedPercentage = percentage * (25.0 / 6.0); 
+      }
+      
+      final hasMotion = normalizedPercentage > motionThreshold;
+      final isSignificantMotion = significantPercentage > 1.5; 
+      final isPersonMotion = hasMotion && isSignificantMotion && normalizedPercentage > 15.0;
       
       return {
         'type': 'motion_result',
         'data': {
           'hasMotion': hasMotion,
-          'motionPercentage': percentage,
+          'motionPercentage': normalizedPercentage,
           'isPersonMotion': isPersonMotion,
           'isSignificantMotion': isSignificantMotion,
         }

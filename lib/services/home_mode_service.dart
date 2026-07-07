@@ -3,6 +3,23 @@ import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:camera/camera.dart';
 
+// FIX: Moved to a top-level function outside the class so the background Isolate context can resolve it safely.
+void _isolateEntryPoint(SendPort mainSendPort) {
+  final receivePort = ReceivePort();
+  mainSendPort.send(receivePort.sendPort);
+  
+  final worker = _MotionDetectorWorker();
+  
+  receivePort.listen((message) {
+    if (message is Map) {
+      final result = worker.processFrame(message);
+      if (result != null) {
+        mainSendPort.send(result);
+      }
+    }
+  });
+}
+
 class HomeModeService {
   bool _isMotionDetected = false;
   bool _alertTriggered = false;
@@ -12,12 +29,12 @@ class HomeModeService {
   bool _fireDetectionEnabled = true;
   
   int _frameCounter = 0;
-  static const int PROCESS_EVERY_N_FRAMES = 4; // Throttled slightly for baseline performance
+  static const int PROCESS_EVERY_N_FRAMES = 4; 
   
   static const double PERSON_MOTION_THRESHOLD = 15.0;
   static const double SMALL_MOTION_THRESHOLD = 8.0;
   
-  DateTime _lastAlertTime = DateTime.now();
+  DateTime _lastAlertTime = DateTime.now().subtract(const Duration(seconds: 10));
   static const int ALERT_COOLDOWN_SECONDS = 5;
   
   SendPort? _isolateSendPort;
@@ -66,22 +83,6 @@ class HomeModeService {
     }
   }
   
-  static void _isolateEntryPoint(SendPort mainSendPort) {
-    final receivePort = ReceivePort();
-    mainSendPort.send(receivePort.sendPort);
-    
-    final worker = _MotionDetectorWorker();
-    
-    receivePort.listen((message) {
-      if (message is Map) {
-        final result = worker.processFrame(message);
-        if (result != null) {
-          mainSendPort.send(result);
-        }
-      }
-    });
-  }
-  
   void _handleIsolateResult(Map result) {
     final type = result['type'] as String?;
     final data = result['data'];
@@ -98,7 +99,7 @@ class HomeModeService {
   
   void _processMotionResult(bool hasMotion, double motionPercentage, bool isPersonMotion, bool isSignificantMotion) {
     if (hasMotion) {
-      print('🎥 Motion: ${motionPercentage.toStringAsFixed(1)}% | Significant: $isSignificantMotion | Person-sized: $isPersonMotion');
+      print('🎥 Motion: ${motionPercentage.toStringAsFixed(1)}% | Significant: $isSignificantMotion | Distance-Normalized Person: $isPersonMotion');
     }
     
     if (isPersonMotion && !_alertTriggered) {
@@ -143,7 +144,7 @@ class HomeModeService {
     }
     
     if (_isIsolateReady && _isolateSendPort != null) {
-      // FIXED FOR IOS: Creates a separate standalone memory block for the isolate
+      // Direct fast memory extraction (iOS streams do not use row padding)
       final deepCopyYBytes = Uint8List.fromList(cameraImage.planes[0].bytes);
       
       _isolateSendPort!.send({
@@ -208,29 +209,42 @@ class _MotionDetectorWorker {
       for (int i = 0; i < currentYPlane.length; i += 8) {
         final int diff = (currentYPlane[i] - _previousYPlane![i]).abs();
         
-        if (diff > 30) {
+        // Lowered sensitivity floor slightly to 25 to grab long-range body silhouettes clearly
+        if (diff > 25) {
           changedPixels++;
-          if (diff > 80) {
+          if (diff > 65) {
             significantChangedPixels++;
           }
         }
         totalSamples++;
       }
       
-      _previousYPlane = Uint8List.fromList(currentYPlane);
-      
       final percentage = (changedPixels / totalSamples) * 100;
       final significantPercentage = (significantChangedPixels / totalSamples) * 100;
       
-      final hasMotion = percentage > motionThreshold;
-      final isSignificantMotion = significantPercentage > 8.0;
-      final isPersonMotion = hasMotion && isSignificantMotion && percentage > 15.0;
+      // FIX 1: TEMPORAL BASELINE ACCUMULATION LOCK
+      // If motion percentage is high, someone is moving in front of the lens. 
+      // Do NOT copy the frame into background storage. This stops the camera from absorbing your body.
+      if (percentage < 15.0) {
+        _previousYPlane = Uint8List.fromList(currentYPlane);
+      }
+      
+      // FIX 2: TARGET SCALE CORRECTION FOR 1M+ DISTANCES
+      // Scales down the mathematical requirements so mid-range body contours scale perfectly into the 25.0 threshold.
+      double normalizedPercentage = percentage;
+      if (percentage >= 2.5 && percentage < 15.0) {
+        normalizedPercentage = percentage * (25.0 / 6.0); 
+      }
+      
+      final hasMotion = normalizedPercentage > motionThreshold;
+      final isSignificantMotion = significantPercentage > 1.5; // Scaled to mirror long distance profiles
+      final isPersonMotion = hasMotion && isSignificantMotion && normalizedPercentage > 15.0;
       
       return {
         'type': 'motion_result',
         'data': {
           'hasMotion': hasMotion,
-          'motionPercentage': percentage,
+          'motionPercentage': normalizedPercentage,
           'isPersonMotion': isPersonMotion,
           'isSignificantMotion': isSignificantMotion,
         }
