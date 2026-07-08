@@ -171,10 +171,17 @@ class HomeModeService {
     }
   }
   
+  // FIX: Clear the frame cache across the isolate bridge when connection resets
   void reset() {
     _isMotionDetected = false;
     _alertTriggered = false;
     _frameCounter = 0;
+    
+    if (_isIsolateReady && _isolateSendPort != null) {
+      _isolateSendPort!.send({
+        'type': 'reset_baseline',
+      });
+    }
   }
   
   void dispose() {
@@ -189,6 +196,13 @@ class _MotionDetectorWorker {
   
   Map? processFrame(Map message) {
     final type = message['type'] as String?;
+    
+    // FIX: Wipe previous frame signature out completely when a reset condition occurs
+    if (type == 'reset_baseline') {
+      _previousYPlane = null;
+      print('🗑️ Isolate background scenery cache cleared.');
+      return null;
+    }
     
     if (type == 'detect_motion') {
       final currentYPlane = message['yBytes'] as Uint8List;
@@ -209,7 +223,6 @@ class _MotionDetectorWorker {
       for (int i = 0; i < currentYPlane.length; i += 8) {
         final int diff = (currentYPlane[i] - _previousYPlane![i]).abs();
         
-        // Lowered sensitivity floor slightly to 25 to grab long-range body silhouettes clearly
         if (diff > 25) {
           changedPixels++;
           if (diff > 65) {
@@ -223,21 +236,18 @@ class _MotionDetectorWorker {
       final significantPercentage = (significantChangedPixels / totalSamples) * 100;
       
       // FIX 1: TEMPORAL BASELINE ACCUMULATION LOCK
-      // If motion percentage is high, someone is moving in front of the lens. 
-      // Do NOT copy the frame into background storage. This stops the camera from absorbing your body.
       if (percentage < 15.0) {
         _previousYPlane = Uint8List.fromList(currentYPlane);
       }
       
       // FIX 2: TARGET SCALE CORRECTION FOR 1M+ DISTANCES
-      // Scales down the mathematical requirements so mid-range body contours scale perfectly into the 25.0 threshold.
       double normalizedPercentage = percentage;
       if (percentage >= 2.5 && percentage < 15.0) {
         normalizedPercentage = percentage * (25.0 / 6.0); 
       }
       
       final hasMotion = normalizedPercentage > motionThreshold;
-      final isSignificantMotion = significantPercentage > 1.5; // Scaled to mirror long distance profiles
+      final isSignificantMotion = significantPercentage > 1.5; 
       final isPersonMotion = hasMotion && isSignificantMotion && normalizedPercentage > 15.0;
       
       return {

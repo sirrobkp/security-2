@@ -176,7 +176,13 @@ class DetectionProvider extends ChangeNotifier {
   // }
 
   void setPocketDetection(bool enabled) {
-    _appState?.setPocketDetection(enabled);
+    if (_appState == null) return;
+    
+    print('📦 Updating pocket detection to: $enabled');
+    // Ensure the internal state settings container reflects the new flag
+    _appState!.securitySettings.pocketDetectionEnabled = enabled;
+    _appState!.setPocketDetection(enabled); 
+    
     _streetModeService.setPocketDetectionEnabled(enabled);
     notifyListeners();
   }
@@ -296,7 +302,7 @@ class DetectionProvider extends ChangeNotifier {
       );
       _appState?.setCurrentThreat(theftAlert);
       _alertService.forcePlayAlarm();
-      _triggerAlert(type: 'theft', confidence: 100);
+      // _triggerAlert(type: 'theft', confidence: 100);
     };
 
     _streetModeService.onSOSTriggered = () {
@@ -335,8 +341,12 @@ class DetectionProvider extends ChangeNotifier {
   void setAppState(AppState appState) {
     _appState = appState;
     _sosEnabled = appState.sosEnabled;
-    _streetModeService.setPocketDetectionEnabled(appState.securitySettings.pocketDetectionEnabled);
-    // Sync detection settings
+    
+    // Explicitly read the synchronized target field from securitySettings
+    final isPocketEnabled = appState.securitySettings.pocketDetectionEnabled;
+    _streetModeService.setPocketDetectionEnabled(isPocketEnabled);
+    
+    // Sync remaining system matrices
     updateDetectionSettings();
   }
 

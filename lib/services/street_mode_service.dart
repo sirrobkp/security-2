@@ -172,8 +172,8 @@ class StreetModeService {
       Future.microtask(() {
         print('🔴 Calling onTheftDetected callback...');
         onTheftDetected?.call();
-        print('🔴 Calling onPanicDetected callback...');
-        onPanicDetected?.call();
+        // print('🔴 Calling onPanicDetected callback...');
+        // onPanicDetected?.call();
         _isProcessingTheft = false; // Open gate back up once callbacks safely clear
       });
     } else {

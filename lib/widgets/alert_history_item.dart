@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:securevision_flutter/image_viewer.dart';
 import '../models/alert.dart';
@@ -228,7 +229,7 @@ class AlertHistoryItem extends StatelessWidget {
           'bgColor': const Color(0xFFf59e0b),
           'borderColor': const Color(0xFFf59e0b),
           'colors': [const Color(0xFFf59e0b), const Color(0xFFd97706)],
-          'icon': Icons.smartphone,
+          'icon': FluentIcons.phone_12_regular,
         };
       default:
         return {
