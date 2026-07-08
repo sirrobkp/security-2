@@ -3,6 +3,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:camera/camera.dart';
 
+// FIX: Moved to a top-level function outside the class so the background Isolate context can resolve it safely.
 void _isolateEntryPoint(SendPort mainSendPort) {
   final receivePort = ReceivePort();
   mainSendPort.send(receivePort.sendPort);
@@ -173,15 +174,17 @@ class HomeModeService {
     }
   }
   
-  // FIX: Explicit isolate termination function to drop hardware threads cleanly
+  // FIX: Uses beforeNextEvent instead of immediate to give iOS time to unhook from native AVFoundation pipelines
   Future<void> terminateIsolate() async {
     _isIsolateReady = false;
     _isolateSendPort = null;
-    _isolate?.kill(priority: Isolate.immediate);
+    _isolate?.kill(priority: Isolate.beforeNextEvent);
     _isolate = null;
+    
+    // COMPILATION FIX: Removed 'await' since close() returns synchronous void
     _receivePort?.close();
     _receivePort = null;
-    print('💀 Background motion isolate killed and cleared.');
+    print('💀 Background motion isolate closed safely.');
   }
   
   void reset() {

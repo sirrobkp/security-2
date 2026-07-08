@@ -50,49 +50,42 @@ class DetectionProvider extends ChangeNotifier {
   bool get isSosTriggered => _isSosTriggered;
   bool get sosEnabled => _sosEnabled;
 
-  Future<void> _initSOSServices() async {
-    if (_sosServicesInitialized) return;
-    
-    print('🆘 Initializing SOS services...');
+  // CRITICAL FIX: Enforce sequential pipeline setup to avoid race conditions with native permissions
+  Future<void> initializeServices() async {
+    print('🚀 [Lifecycle] Initializing structural device permissions...');
     try {
-      await LocationService.requestLocationPermission();
-      await AudioRecorderService.initialize();
-      _sosServicesInitialized = true;
-      print('✅ SOS services initialized');
+      // 1. Resolve iOS camera access permissions explicitly on the main UI thread first
+      var cameraStatus = await Permission.camera.status;
+      if (!cameraStatus.isGranted) {
+        cameraStatus = await Permission.camera.request();
+      }
+      
+      if (!cameraStatus.isGranted) {
+        print('❌ [Lifecycle] Camera hardware access denied by OS permissions.');
+        _isCameraInitialized = false;
+        notifyListeners();
+        return;
+      }
+
+      // 2. Safely initialize native hardware layer next
+      if (!_isCameraInitialized) {
+        await initCamera();
+      }
+
+      // 3. Only spawn background Isolates once main thread permission loops completely finish
+      if (_isCameraInitialized) {
+        await _homeModeService.initialize();
+        await _streetModeService.initialize();
+        _setupCallbacks();
+        print('✅ [Lifecycle] Background execution threads synchronized cleanly.');
+      }
     } catch (e) {
-      print('❌ Failed to initialize SOS services: $e');
+      print('❌ [Lifecycle] Exception raised during synchronized initialization sequence: $e');
     }
-  }
-
-  void initVolumeListener() {
-    if (_volumeListenerInitialized) return;
-    
-    print('🎯 INITIALIZING VOLUME LISTENER');
-    _volumeListenerInitialized = true;
-    _streetModeService.initVolumeListener();
-    _initSOSServices();
-  }
-
-  void startSosListener() {
-    initVolumeListener();
-  }
-
-  void stopSosListener() {
-    print('🛑 Stopping SOS listener');
   }
 
   Future<void> initCamera() async {
     try {
-      var cameraStatus = await Permission.camera.status;
-      if (!cameraStatus.isGranted) {
-        cameraStatus = await Permission.camera.request();
-        if (!cameraStatus.isGranted) {
-          _isCameraInitialized = false;
-          notifyListeners();
-          return;
-        }
-      }
-      
       final cameras = await availableCameras();
       if (cameras.isEmpty) throw Exception('No cameras available');
 
@@ -124,6 +117,37 @@ class DetectionProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> _initSOSServices() async {
+    if (_sosServicesInitialized) return;
+    
+    print('🆘 Initializing SOS services...');
+    try {
+      await LocationService.requestLocationPermission();
+      await AudioRecorderService.initialize();
+      _sosServicesInitialized = true;
+      print('✅ SOS services initialized');
+    } catch (e) {
+      print('❌ Failed to initialize SOS services: $e');
+    }
+  }
+
+  void initVolumeListener() {
+    if (_volumeListenerInitialized) return;
+    
+    print('🎯 INITIALIZING VOLUME LISTENER');
+    _volumeListenerInitialized = true;
+    _streetModeService.initVolumeListener();
+    _initSOSServices();
+  }
+
+  void startSosListener() {
+    initVolumeListener();
+  }
+
+  void stopSosListener() {
+    print('🛑 Stopping SOS listener');
+  }
+
   Future<void> initializeModels() async {
     try {
       await _homeModeService.initialize();
@@ -142,6 +166,9 @@ class DetectionProvider extends ChangeNotifier {
     if (_isCameraStarted) return;
     
     try {
+      // Refresh the communication isolate channel immediately before the stream runs
+      await _homeModeService.initialize();
+      
       await _cameraController!.startImageStream((image) {
         if (_isDetecting) {
           _processFrameForDetection(image);
@@ -161,25 +188,21 @@ class DetectionProvider extends ChangeNotifier {
       await _cameraController?.stopImageStream();
       _isCameraStarted = false;
       _isDetecting = false;
+      
+      // Cleanly dismantle isolate to avoid unmanaged memory pointers hanging
+      await _homeModeService.terminateIsolate();
+      _homeModeService.reset();
+      
       notifyListeners();
     } catch (e) {
       print('❌ Failed to stop camera stream: $e');
     }
   }
-   // Add these methods to DetectionProvider class
-
-  // void setSosEnabled(bool enabled) {
-  //   _sosEnabled = enabled;
-  //   _appState?.setSosEnabled(enabled);
-  //   _streetModeService.setSosEnabled(enabled);
-  //   notifyListeners();
-  // }
 
   void setPocketDetection(bool enabled) {
     if (_appState == null) return;
     
     print('📦 Updating pocket detection to: $enabled');
-    // Ensure the internal state settings container reflects the new flag
     _appState!.securitySettings.pocketDetectionEnabled = enabled;
     _appState!.setPocketDetection(enabled); 
     
@@ -200,6 +223,7 @@ class DetectionProvider extends ChangeNotifier {
 
   void stopDetection() {
     _isDetecting = false;
+    _homeModeService.reset();
     notifyListeners();
   }
 
@@ -268,16 +292,6 @@ class DetectionProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> initializeServices() async {
-    try {
-      await _homeModeService.initialize();
-      await _streetModeService.initialize();
-      _setupCallbacks();
-    } catch (e) {
-      debugPrint('Error initializing services: $e');
-    }
-  }
-
   void _setupCallbacks() {
     print('🔧 Setting up callbacks...');
     
@@ -302,7 +316,6 @@ class DetectionProvider extends ChangeNotifier {
       );
       _appState?.setCurrentThreat(theftAlert);
       _alertService.forcePlayAlarm();
-      // _triggerAlert(type: 'theft', confidence: 100);
     };
 
     _streetModeService.onSOSTriggered = () {
@@ -342,22 +355,18 @@ class DetectionProvider extends ChangeNotifier {
     _appState = appState;
     _sosEnabled = appState.sosEnabled;
     
-    // Explicitly read the synchronized target field from securitySettings
     final isPocketEnabled = appState.securitySettings.pocketDetectionEnabled;
     _streetModeService.setPocketDetectionEnabled(isPocketEnabled);
     
-    // Sync remaining system matrices
     updateDetectionSettings();
   }
 
   void updateDetectionSettings() {
     if (_appState == null) return;
     
-    // Motion detection toggle
     _homeModeService.setMotionDetectionEnabled(
       _appState!.detectionSettings['motion'] ?? true
     );
-    // Fire detection toggle
     _homeModeService.setFireDetectionEnabled(
       _appState!.detectionSettings['fire'] ?? true
     );
@@ -370,7 +379,6 @@ class DetectionProvider extends ChangeNotifier {
     updateDetectionSettings();
   }
 
-  // OPTIMIZED: Frame processing - minimal work on UI thread
   void _processFrameForDetection(CameraImage cameraImage) {
     if (!_isDetecting) return;
     if (!(_appState?.isHomeMode ?? true)) return;
@@ -379,7 +387,6 @@ class DetectionProvider extends ChangeNotifier {
     if (now.difference(_lastFrameTime).inMilliseconds < 33) return;
     _lastFrameTime = now;
     
-    // Motion detection only - no YOLO!
     _homeModeService.detectMotion(cameraImage);
   }
 
@@ -395,7 +402,6 @@ class DetectionProvider extends ChangeNotifier {
   void _handleThreatDetections(List<Map<String, dynamic>> detections) {
     print('🔍🔍🔍 _handleThreatDetections called! 🔍🔍🔍');
     
-    // Check if motion detection is enabled
     if (!(_appState?.detectionSettings['motion'] ?? true)) {
       print('⏭️ Motion detection disabled - ignoring detection');
       return;
@@ -405,12 +411,10 @@ class DetectionProvider extends ChangeNotifier {
       final label = detection['label'].toString().toLowerCase();
       final confidence = (detection['confidence'] as double) * 100;
       
-      // Only handle person detections from motion
       if (label.contains('person')) {
         print('🚶 Person detected by motion! Confidence: ${confidence.round()}%');
         _triggerAlert(type: 'intrusion', confidence: confidence.round());
       } else if (label.contains('fire') || label.contains('smoke')) {
-        // Check if fire detection is enabled
         if (_appState?.detectionSettings['fire'] ?? true) {
           print('🔥 Fire detected! Confidence: ${confidence.round()}%');
           _triggerAlert(type: 'fire', confidence: confidence.round());
@@ -472,11 +476,8 @@ class DetectionProvider extends ChangeNotifier {
       return;
     }
     
-    // Check if this is a camera detection (motion or fire)
     final isCameraDetection = type == 'intrusion' || type == 'fire' || type == 'weapon';
     
-    // Only apply sound and WhatsApp settings to camera detections
-    // SOS and Theft always send regardless of settings
     final bool shouldPlaySound = 
         type == 'sos' || type == 'theft'
         ? true
