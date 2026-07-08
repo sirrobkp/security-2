@@ -34,7 +34,7 @@ class StreetModeService {
   // Simple proximity-based theft detection
   bool _wasInPocket = false;
   bool _isInitialized = false;
-  bool _isProcessingTheft = false; // CRITICAL FIX: Debounce flag to prevent hardware/UI event loop locks
+  bool _isProcessingTheft = false; // Debounce flag to prevent event loops
   
   // Thresholds
   double _panicThreshold = 15.0;
@@ -72,36 +72,9 @@ class StreetModeService {
     try {
       await Permission.sensors.request();
       
-      try {
-        _proximitySubscription = ProximitySensor.events.listen((int distance) {
-          _proximityValue = distance;
-          
-          // CRITICAL FIX: Initialize _wasInPocket on first reading
-          if (!_isInitialized) {
-            _isInitialized = true;
-            // FIXED: For your real phone, value != 0 means IN pocket
-            // On your device: 0 = OUT of pocket, >0 = IN pocket
-            _wasInPocket = (distance != 0);
-            print('📱 INITIALIZED: _wasInPocket = $_wasInPocket (first reading=$distance)');
-          }
-          
-          // FIXED: Determine pocket state for printing based on your phone's behavior
-          String pocketState = (distance != 0) ? "IN POCKET" : "OUT OF POCKET";
-          print('📱 Proximity changed: value=$distance ($pocketState)');
-          
-          // CRITICAL IOS SAFETY PRODUCER: Offload business logic check away from the 
-          // immediate hardware sensor event thread to protect screen waking.
-          Future.delayed(Duration.zero, () {
-            if (_pocketDetectionEnabled && !_wasManuallyMuted) {
-              _checkTheftDetection();
-            }
-          });
-          
-          _lastProximityValue = distance;
-        });
-        print('✅ Proximity sensor initialized');
-      } catch (e) {
-        print('⚠️ Proximity sensor not available: $e');
+      // If setup flags specify starting active, initialize native tracking streams
+      if (_pocketDetectionEnabled) {
+        _startProximityListener();
       }
       
       print('✅ Street Mode Service initialized');
@@ -111,6 +84,51 @@ class StreetModeService {
       print('❌ Street Mode initialization error: $e');
       return false;
     }
+  }
+
+  // FIX: Dynamic hardware binding loop. Attaches a live native listener when active.
+  void _startProximityListener() {
+    if (_proximitySubscription != null) return;
+
+    print('📡 Activating Native Proximity Sensor hardware channel...');
+    try {
+      _proximitySubscription = ProximitySensor.events.listen((int distance) {
+        _proximityValue = distance;
+        
+        if (!_isInitialized) {
+          _isInitialized = true;
+          _wasInPocket = (distance != 0);
+          print('📱 INITIALIZED: _wasInPocket = $_wasInPocket (first reading=$distance)');
+        }
+        
+        String pocketState = (distance != 0) ? "IN POCKET" : "OUT OF POCKET";
+        print('📱 Proximity changed: value=$distance ($pocketState)');
+        
+        Future.delayed(Duration.zero, () {
+          if (_pocketDetectionEnabled && !_wasManuallyMuted) {
+            _checkTheftDetection();
+          }
+        });
+        
+        _lastProximityValue = distance;
+      });
+      print('✅ Proximity hardware hook attached successfully.');
+    } catch (e) {
+      print('⚠️ Proximity sensor hardware could not bind: $e');
+    }
+  }
+
+  // FIX: Completely tears down native listeners so iOS releases control of display dimming
+  void _stopProximityListener() {
+    if (_proximitySubscription != null) {
+      print('🛑 Canceling Proximity Hardware Channel subscription to prevent screen blackouts.');
+      _proximitySubscription!.cancel();
+      _proximitySubscription = null;
+    }
+    // Safety resets
+    _isInitialized = false;
+    _proximityValue = -1;
+    _lastProximityValue = -1;
   }
   
   // VOLUME BUTTON HANDLER (2 presses = mute/unmute, 3 presses = SOS)
@@ -143,15 +161,12 @@ class StreetModeService {
   
   // Proximity-based theft detection (automatic)
   void _checkTheftDetection() {
-    // Drop execution immediately if we are currently mid-alert callback frame loop
     if (_isProcessingTheft) return;
 
-    // Debug logging
     print('🔴🔴🔴 _checkTheftDetection() WAS CALLED! 🔴🔴🔴');
     print('🔴 _wasInPocket = $_wasInPocket');
     print('🔴 _proximityValue = $_proximityValue');
     
-    // FIXED: For your real phone: 0 = OUT of pocket (far), !=0 = IN pocket (near)
     bool isNowInPocket = (_proximityValue != 0);
     bool isNowOutOfPocket = (_proximityValue == 0);
     
@@ -159,35 +174,28 @@ class StreetModeService {
     print('🔴 isNowOutOfPocket = $isNowOutOfPocket');
     print('🔴 Condition (was in pocket AND now out of pocket) = ${_wasInPocket && isNowOutOfPocket}');
     
-    // THEFT DETECTED: Phone was just taken OUT of pocket (was in pocket, now out)
     if (_wasInPocket && isNowOutOfPocket) {
-      _isProcessingTheft = true; // Lock the execution gate to block sensor flicker
+      _isProcessingTheft = true; 
       print('🚨🚨🚨 PHONE REMOVED FROM POCKET - THEFT ALERT! 🚨🚨🚨');
       
       _wasManuallyMuted = false;
       _setAlarmMuted(false);
       
-      // CRITICAL HARDWARE ISOLATION: Runs the massive UI callback changes completely 
-      // safe inside the next rendering cycle so the iOS/Android hardware can clear its screen states.
       Future.microtask(() {
         print('🔴 Calling onTheftDetected callback...');
         onTheftDetected?.call();
-        // print('🔴 Calling onPanicDetected callback...');
-        // onPanicDetected?.call();
-        _isProcessingTheft = false; // Open gate back up once callbacks safely clear
+        _isProcessingTheft = false; 
       });
     } else {
       print('📱 No theft detected: condition not met');
     }
     
-    // Update pocket state for auto mute/unmute (only if not manually overridden)
     if (!_wasManuallyMuted) {
       if (_wasInPocket != isNowInPocket) {
         _isInPocket = isNowInPocket;
         print('📱 Pocket state changed: ${_isInPocket ? "IN POCKET" : "OUT OF POCKET"}');
         onPocketStateChanged?.call(_isInPocket);
         
-        // FIXED: In pocket = MUTE alarm, Out of pocket = UNMUTE alarm
         if (_isInPocket) {
           print('🔊 Phone IN pocket - Auto MUTING alarm');
           _setAlarmMuted(true);
@@ -200,17 +208,14 @@ class StreetModeService {
       print('📱 Manual mute active - ignoring auto pocket mute/unmute');
     }
     
-    // Update state for next comparison
     _wasInPocket = isNowInPocket;
   }
   
-  // Public method for UI button to toggle mute
   void toggleMute() {
     _wasManuallyMuted = !_wasManuallyMuted;
     _setAlarmMuted(_wasManuallyMuted);
   }
   
-  // Public method to manually trigger theft detection (for testing)
   void testTheftDetection() {
     print('🧪 MANUAL THEFT TEST - Simulating phone removal from pocket');
     _wasInPocket = true;
@@ -219,10 +224,15 @@ class StreetModeService {
     _checkTheftDetection();
   }
   
+  // FIX: Dynamic UI switch binding entry point. Switches native engine channels dynamically.
   void setPocketDetectionEnabled(bool enabled) {
     _pocketDetectionEnabled = enabled;
     print('📱 Pocket detection ${enabled ? "enabled" : "disabled"}');
-    if (!enabled) {
+    
+    if (enabled) {
+      _startProximityListener();
+    } else {
+      _stopProximityListener();
       _isInPocket = false;
       _wasInPocket = false;
       onPocketStateChanged?.call(false);
@@ -246,7 +256,6 @@ class StreetModeService {
         event.x * event.x + event.y * event.y + event.z * event.z
       );
       
-      // Fall detection (only if not manually muted and not in pocket)
       if (_currentAcceleration > _panicThreshold && !_isInPocket && !_isAlarmMuted && !_wasManuallyMuted) {
         print('🚨 Fall/Panic detected! Acceleration: ${_currentAcceleration.toStringAsFixed(1)}');
         onPanicDetected?.call();
@@ -273,7 +282,7 @@ class StreetModeService {
   void stopMonitoring() {
     print('🛑 Stopping street mode monitoring...');
     _accelerometerSubscription?.cancel();
-    _proximitySubscription?.cancel();
+    _stopProximityListener(); // Clears proximity hook on termination
     _stopAudioAnalysis();
   }
   

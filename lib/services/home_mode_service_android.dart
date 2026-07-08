@@ -198,7 +198,7 @@ class HomeModeService {
       
       // ANDROID STRIDE ALIGNMENT FIX: Drop hidden hardware padding bytes if they exist
       if (rowStride == width) {
-        // Fast path: No padding present (Matches your original direct-copy memory logic)
+        // Fast path: No padding present
         cleanYBytes = Uint8List.fromList(plane.bytes);
       } else {
         // Safe path: Strips out Android row padding so index mapping inside the isolate doesn't shift
@@ -252,10 +252,17 @@ class HomeModeService {
     }
   }
   
+  // FIX: Clear the baseline frame memory cache across the isolate bridge
   void reset() {
     _isMotionDetected = false;
     _alertTriggered = false;
     _frameCounter = 0;
+    
+    if (_isIsolateReady && _isolateSendPort != null) {
+      _isolateSendPort!.send({
+        'type': 'reset_baseline',
+      });
+    }
   }
   
   void dispose() {
@@ -270,6 +277,13 @@ class _MotionDetectorWorker {
   
   Map? processFrame(Map message) {
     final type = message['type'] as String?;
+    
+    // FIX: Wipe previous frame signature out completely when a reset or orientation condition occurs
+    if (type == 'reset_baseline') {
+      _previousYPlane = null;
+      print('🗑️ Isolate background scenery cache cleared (Android).');
+      return null;
+    }
     
     if (type == 'detect_motion') {
       final currentYPlane = message['yBytes'] as Uint8List;
@@ -306,8 +320,6 @@ class _MotionDetectorWorker {
       final significantPercentage = (significantChangedPixels / totalSamples) * 100;
       
       // FIX: DYNAMIC BASELINE LOCK
-      // Stops the background map from updating when a moving object is present.
-      // This stops you from turning into the "new background" and forcing an alert only when you step away.
       if (percentage < 15.0 || isMutedWarmup) {
         _previousYPlane = Uint8List.fromList(currentYPlane);
       }
@@ -317,7 +329,6 @@ class _MotionDetectorWorker {
       }
       
       // FIX: LONG RANGE NORMALIZATION
-      // Scales small localized pixel variations from distant subjects up into your core threshold parameter targets.
       double normalizedPercentage = percentage;
       if (percentage >= 2.5 && percentage < 15.0) {
         normalizedPercentage = percentage * (25.0 / 6.0); 

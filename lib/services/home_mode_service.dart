@@ -3,7 +3,6 @@ import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:camera/camera.dart';
 
-// FIX: Moved to a top-level function outside the class so the background Isolate context can resolve it safely.
 void _isolateEntryPoint(SendPort mainSendPort) {
   final receivePort = ReceivePort();
   mainSendPort.send(receivePort.sendPort);
@@ -49,7 +48,11 @@ class HomeModeService {
   bool get isYoloReady => true;
   
   Future<void> initialize() async {
-    print('✅ Home Mode Service initializing with raw YUV data transfer...');
+    // If an isolate is already active, kill it cleanly first to prevent leakage
+    if (_isolate != null) {
+      await terminateIsolate();
+    }
+    print('✅ Home Mode Service spawning clean background Isolate channel...');
     await _startIsolate();
   }
   
@@ -144,7 +147,6 @@ class HomeModeService {
     }
     
     if (_isIsolateReady && _isolateSendPort != null) {
-      // Direct fast memory extraction (iOS streams do not use row padding)
       final deepCopyYBytes = Uint8List.fromList(cameraImage.planes[0].bytes);
       
       _isolateSendPort!.send({
@@ -171,22 +173,25 @@ class HomeModeService {
     }
   }
   
-  // FIX: Clear the frame cache across the isolate bridge when connection resets
+  // FIX: Explicit isolate termination function to drop hardware threads cleanly
+  Future<void> terminateIsolate() async {
+    _isIsolateReady = false;
+    _isolateSendPort = null;
+    _isolate?.kill(priority: Isolate.immediate);
+    _isolate = null;
+    _receivePort?.close();
+    _receivePort = null;
+    print('💀 Background motion isolate killed and cleared.');
+  }
+  
   void reset() {
     _isMotionDetected = false;
     _alertTriggered = false;
     _frameCounter = 0;
-    
-    if (_isIsolateReady && _isolateSendPort != null) {
-      _isolateSendPort!.send({
-        'type': 'reset_baseline',
-      });
-    }
   }
   
   void dispose() {
-    _isolate?.kill(priority: Isolate.immediate);
-    _receivePort?.close();
+    terminateIsolate();
     reset();
   }
 }
@@ -196,13 +201,6 @@ class _MotionDetectorWorker {
   
   Map? processFrame(Map message) {
     final type = message['type'] as String?;
-    
-    // FIX: Wipe previous frame signature out completely when a reset condition occurs
-    if (type == 'reset_baseline') {
-      _previousYPlane = null;
-      print('🗑️ Isolate background scenery cache cleared.');
-      return null;
-    }
     
     if (type == 'detect_motion') {
       final currentYPlane = message['yBytes'] as Uint8List;
@@ -219,7 +217,6 @@ class _MotionDetectorWorker {
       int significantChangedPixels = 0;
       int totalSamples = 0;
       
-      // Calculate motion directly on raw luminance values (Step size 8 for speed)
       for (int i = 0; i < currentYPlane.length; i += 8) {
         final int diff = (currentYPlane[i] - _previousYPlane![i]).abs();
         
@@ -235,12 +232,10 @@ class _MotionDetectorWorker {
       final percentage = (changedPixels / totalSamples) * 100;
       final significantPercentage = (significantChangedPixels / totalSamples) * 100;
       
-      // FIX 1: TEMPORAL BASELINE ACCUMULATION LOCK
       if (percentage < 15.0) {
         _previousYPlane = Uint8List.fromList(currentYPlane);
       }
       
-      // FIX 2: TARGET SCALE CORRECTION FOR 1M+ DISTANCES
       double normalizedPercentage = percentage;
       if (percentage >= 2.5 && percentage < 15.0) {
         normalizedPercentage = percentage * (25.0 / 6.0); 
