@@ -3,7 +3,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:camera/camera.dart';
 
-// FIX: Moved to a top-level function outside the class so the background Isolate context can resolve it safely.
+// Top-level function so the background Isolate context can resolve it safely.
 void _isolateEntryPoint(SendPort mainSendPort) {
   final receivePort = ReceivePort();
   mainSendPort.send(receivePort.sendPort);
@@ -23,16 +23,14 @@ void _isolateEntryPoint(SendPort mainSendPort) {
 class HomeModeService {
   bool _isMotionDetected = false;
   bool _alertTriggered = false;
-  double _motionThreshold = 25.0;
+  // Tuned down for far-field (3m+) detection sensitivity
+  double _motionThreshold = 8.0; 
   
   bool _motionDetectionEnabled = true;
   bool _fireDetectionEnabled = true;
   
   int _frameCounter = 0;
-  static const int PROCESS_EVERY_N_FRAMES = 4; 
-  
-  static const double PERSON_MOTION_THRESHOLD = 15.0;
-  static const double SMALL_MOTION_THRESHOLD = 8.0;
+  static const int PROCESS_EVERY_N_FRAMES = 3; // Evaluate slightly more frequently
   
   DateTime _lastAlertTime = DateTime.now().subtract(const Duration(seconds: 10));
   static const int ALERT_COOLDOWN_SECONDS = 5;
@@ -49,7 +47,6 @@ class HomeModeService {
   bool get isYoloReady => true;
   
   Future<void> initialize() async {
-    // If an isolate is already active, kill it cleanly first to prevent leakage
     if (_isolate != null) {
       await terminateIsolate();
     }
@@ -86,6 +83,27 @@ class HomeModeService {
       _isIsolateReady = false;
     }
   }
+
+  /// Direct motion detection on raw frame byte arrays (used for RTSP Streams)
+  bool detectMotionFromBytes(Uint8List frameBytes, int width, int height) {
+    if (!_motionDetectionEnabled) return false;
+
+    _frameCounter++;
+    if (_frameCounter % PROCESS_EVERY_N_FRAMES != 0) {
+      return _isMotionDetected;
+    }
+
+    if (_isIsolateReady && _isolateSendPort != null) {
+      _isolateSendPort!.send({
+        'type': 'detect_motion',
+        'yBytes': frameBytes,
+        'width': width,
+        'height': height,
+        'motionThreshold': _motionThreshold,
+      });
+    }
+    return _isMotionDetected;
+  }
   
   void _handleIsolateResult(Map result) {
     final type = result['type'] as String?;
@@ -103,13 +121,13 @@ class HomeModeService {
   
   void _processMotionResult(bool hasMotion, double motionPercentage, bool isPersonMotion, bool isSignificantMotion) {
     if (hasMotion) {
-      print('🎥 Motion: ${motionPercentage.toStringAsFixed(1)}% | Significant: $isSignificantMotion | Distance-Normalized Person: $isPersonMotion');
+      print('🎥 Motion: ${motionPercentage.toStringAsFixed(2)}% | Significant: $isSignificantMotion | Long-Range Person: $isPersonMotion');
     }
     
     if (isPersonMotion && !_alertTriggered) {
       final now = DateTime.now();
       if (now.difference(_lastAlertTime).inSeconds >= ALERT_COOLDOWN_SECONDS) {
-        print('🚨🚨🚨 PERSON DETECTED BY MOTION! 🚨🚨🚨');
+        print('🚨🚨🚨 PERSON DETECTED AT DISTANCE (up to 3m+)! 🚨🚨🚨');
         _lastAlertTime = now;
         _alertTriggered = true;
         
@@ -174,14 +192,12 @@ class HomeModeService {
     }
   }
   
-  // FIX: Uses beforeNextEvent instead of immediate to give iOS time to unhook from native AVFoundation pipelines
   Future<void> terminateIsolate() async {
     _isIsolateReady = false;
     _isolateSendPort = null;
     _isolate?.kill(priority: Isolate.beforeNextEvent);
     _isolate = null;
     
-    // COMPILATION FIX: Removed 'await' since close() returns synchronous void
     _receivePort?.close();
     _receivePort = null;
     print('💀 Background motion isolate closed safely.');
@@ -207,9 +223,7 @@ class _MotionDetectorWorker {
     
     if (type == 'detect_motion') {
       final currentYPlane = message['yBytes'] as Uint8List;
-      final width = message['width'] as int;
-      final height = message['height'] as int;
-      final motionThreshold = message['motionThreshold'] as double? ?? 25.0;
+      final motionThreshold = message['motionThreshold'] as double? ?? 8.0;
       
       if (_previousYPlane == null || _previousYPlane!.length != currentYPlane.length) {
         _previousYPlane = Uint8List.fromList(currentYPlane);
@@ -220,33 +234,37 @@ class _MotionDetectorWorker {
       int significantChangedPixels = 0;
       int totalSamples = 0;
       
-      for (int i = 0; i < currentYPlane.length; i += 8) {
+      // Step across the Y-plane every 4 bytes (higher spatial sampling rate for 3m targets)
+      for (int i = 0; i < currentYPlane.length; i += 4) {
         final int diff = (currentYPlane[i] - _previousYPlane![i]).abs();
         
-        if (diff > 25) {
+        // Lower threshold (12) catches subtle luminance variations at 3 meters
+        if (diff > 12) {
           changedPixels++;
-          if (diff > 65) {
+          if (diff > 35) { // Lower cutoff for significant change at distance
             significantChangedPixels++;
           }
         }
         totalSamples++;
       }
       
-      final percentage = (changedPixels / totalSamples) * 100;
+      final rawPercentage = (changedPixels / totalSamples) * 100;
       final significantPercentage = (significantChangedPixels / totalSamples) * 100;
       
-      if (percentage < 15.0) {
+      // Dynamic baseline update: update background frame buffer on minimal changes
+      if (rawPercentage < 8.0) {
         _previousYPlane = Uint8List.fromList(currentYPlane);
       }
       
-      double normalizedPercentage = percentage;
-      if (percentage >= 2.5 && percentage < 15.0) {
-        normalizedPercentage = percentage * (25.0 / 6.0); 
+      // Far-field amplification: Scale small spatial changes (0.4% - 3.0%) so 3m motion triggers alert thresholds
+      double normalizedPercentage = rawPercentage;
+      if (rawPercentage >= 0.4 && rawPercentage < 5.0) {
+        normalizedPercentage = rawPercentage * 4.0;
       }
       
       final hasMotion = normalizedPercentage > motionThreshold;
-      final isSignificantMotion = significantPercentage > 1.5; 
-      final isPersonMotion = hasMotion && isSignificantMotion && normalizedPercentage > 15.0;
+      final isSignificantMotion = significantPercentage > 0.15; // Adjusted for 3m perspective footprint
+      final isPersonMotion = hasMotion && isSignificantMotion && normalizedPercentage > 1.2;
       
       return {
         'type': 'motion_result',

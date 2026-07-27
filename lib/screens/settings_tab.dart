@@ -402,7 +402,9 @@ class _SettingsTabState extends State<SettingsTab> {
                       child: appState.isConnected
                           ? ElevatedButton(
                               onPressed: () async {
+                                // Stop all video feeds and motion streams
                                 await detectionProvider.stopCamera();
+                                await detectionProvider.stopRtspStream();
                                 detectionProvider.stopDetection();
                                 appState.setConnected(false);
                               },
@@ -427,7 +429,7 @@ class _SettingsTabState extends State<SettingsTab> {
                                   if (_videoSource == 'rtsp') {
                                     bool allFilled = true;
                                     for (var controller in _rtspControllers) {
-                                      if (controller.text.isEmpty) {
+                                      if (controller.text.trim().isEmpty) {
                                         allFilled = false;
                                         break;
                                       }
@@ -438,18 +440,31 @@ class _SettingsTabState extends State<SettingsTab> {
                                       );
                                       return;
                                     }
+
+                                    // 1. Save RTSP configurations
+                                    List<String> urls = _rtspControllers.map((c) => c.text.trim()).toList();
+                                    appState.setRtspUrls(urls);
                                     await _saveRtspConfigs();
-                                  }
-                                  
-                                  if (_videoSource == 'camera') {
+
+                                    // 2. Stop phone camera & initialize RTSP background stream
+                                    await detectionProvider.stopCamera();
+                                    await detectionProvider.startRtspStream();
+                                  } else if (_videoSource == 'camera') {
+                                    // Stop RTSP stream & start phone camera
+                                    await detectionProvider.stopRtspStream();
                                     await detectionProvider.startCamera();
                                     if (appState.isHomeMode) detectionProvider.startDetection();
+                                  } else if (_videoSource == 'upload') {
+                                    // Clean active streams for test upload
+                                    await detectionProvider.stopCamera();
+                                    await detectionProvider.stopRtspStream();
                                   }
-                                  
+
                                   appState.setConnected(true);
                                 },
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: Colors.transparent,
+                                  shadowColor: Colors.transparent,
                                   padding: const EdgeInsets.symmetric(vertical: 14),
                                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                                 ),

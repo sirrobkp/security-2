@@ -12,12 +12,12 @@ import '../services/alert_service.dart';
 import '../services/audio_recorder_service.dart';
 import '../models/alert.dart';
 import '../providers/app_state.dart';
-import 'package:image/image.dart' as img;
 
 class DetectionProvider extends ChangeNotifier {
   CameraController? _cameraController;
   bool _isCameraInitialized = false;
   bool _isCameraStarted = false;
+  bool _isRtspStarted = false;
   bool _isDetecting = false;
   bool _isMotionDetected = false;
   double _motionIntensity = 0.0;
@@ -44,6 +44,7 @@ class DetectionProvider extends ChangeNotifier {
   CameraController? get cameraController => _cameraController;
   bool get isCameraInitialized => _isCameraInitialized;
   bool get isCameraStarted => _isCameraStarted;
+  bool get isRtspStarted => _isRtspStarted;
   bool get isDetecting => _isDetecting;
   bool get isMotionDetected => _isMotionDetected;
   double get motionIntensity => _motionIntensity;
@@ -54,7 +55,7 @@ class DetectionProvider extends ChangeNotifier {
   Future<void> initializeServices() async {
     print('🚀 [Lifecycle] Initializing structural device permissions...');
     try {
-      // 1. Resolve iOS camera access permissions explicitly on the main UI thread first
+      // 1. Resolve camera access permissions explicitly
       var cameraStatus = await Permission.camera.status;
       if (!cameraStatus.isGranted) {
         cameraStatus = await Permission.camera.request();
@@ -67,7 +68,7 @@ class DetectionProvider extends ChangeNotifier {
         return;
       }
 
-      // 2. Safely initialize native hardware layer next
+      // 2. Safely initialize native hardware layer
       if (!_isCameraInitialized) {
         await initCamera();
       }
@@ -189,7 +190,7 @@ class DetectionProvider extends ChangeNotifier {
       _isCameraStarted = false;
       _isDetecting = false;
       
-      // Cleanly dismantle isolate to avoid unmanaged memory pointers hanging
+      // Cleanly dismantle isolate
       await _homeModeService.terminateIsolate();
       _homeModeService.reset();
       
@@ -197,6 +198,40 @@ class DetectionProvider extends ChangeNotifier {
     } catch (e) {
       print('❌ Failed to stop camera stream: $e');
     }
+  }
+
+  /// Start RTSP streaming mode with background isolate initialization
+  Future<void> startRtspStream() async {
+    try {
+      await _homeModeService.initialize();
+      _isRtspStarted = true;
+      _isDetecting = true;
+      notifyListeners();
+      print('✅ RTSP stream and detection pipeline initialized');
+    } catch (e) {
+      print('❌ Failed to start RTSP detection pipeline: $e');
+    }
+  }
+
+  /// Stop RTSP streaming mode
+  Future<void> stopRtspStream() async {
+    _isRtspStarted = false;
+    _isDetecting = false;
+    await _homeModeService.terminateIsolate();
+    _homeModeService.reset();
+    notifyListeners();
+  }
+
+  /// Process incoming snapshot frames from RTSP camera feed
+  void processRtspFrame(Uint8List frameBytes, int width, int height) {
+    if (!_isDetecting) return;
+    if (!(_appState?.isHomeMode ?? true)) return;
+
+    final now = DateTime.now();
+    if (now.difference(_lastFrameTime).inMilliseconds < 100) return;
+    _lastFrameTime = now;
+
+    _homeModeService.detectMotionFromBytes(frameBytes, width, height);
   }
 
   void setPocketDetection(bool enabled) {
@@ -211,8 +246,8 @@ class DetectionProvider extends ChangeNotifier {
   }
 
   void startDetection() {
-    if (!_isCameraStarted) {
-      print('⚠️ Cannot start detection - camera not started');
+    if (!_isCameraStarted && !_isRtspStarted) {
+      print('⚠️ Cannot start detection - video source not started');
       return;
     }
     if (_isDetecting) return;
@@ -535,6 +570,7 @@ class DetectionProvider extends ChangeNotifier {
   void dispose() {
     _sosTimer?.cancel();
     stopCamera();
+    stopRtspStream();
     _cameraController?.dispose();
     _homeModeService.dispose();
     _streetModeService.dispose();

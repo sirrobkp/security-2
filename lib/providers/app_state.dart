@@ -148,6 +148,29 @@ class AppState extends ChangeNotifier {
 
   void saveRtspConfigs(List<Map<String, String>> configs) {
     _rtspConfigs = configs;
+    if (configs.isNotEmpty) {
+      _rtspUrl = configs.first['url'] ?? '';
+    }
+    _saveToFirestore();
+    notifyListeners();
+  }
+
+  /// Sets RTSP URLs from a list of URL strings, formatting them into structured configs
+  void setRtspUrls(List<String> urls) {
+    _rtspConfigs = urls.asMap().entries.map((entry) {
+      final idx = entry.key;
+      final url = entry.value;
+      return {
+        'name': 'RTSP Cam ${idx + 1}',
+        'url': url,
+      };
+    }).toList();
+
+    if (urls.isNotEmpty) {
+      _rtspUrl = urls.first;
+      setRtspUrl(urls.first);
+    }
+
     _saveToFirestore();
     notifyListeners();
   }

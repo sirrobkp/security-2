@@ -11,6 +11,7 @@ import '../providers/auth_provider.dart';
 import '../widgets/threat_alert.dart';
 import '../widgets/whatsapp_modal.dart';
 import '../widgets/camera_view.dart';
+import '../widgets/rtsp_camera_view.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class MonitorTab extends StatefulWidget {
@@ -67,27 +68,6 @@ class _MonitorTabState extends State<MonitorTab> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Threat Alert at the top
-              // if (appState.currentThreat != null)
-              //   Padding(
-              //     padding: const EdgeInsets.all(16),
-              //     child: ThreatAlert(
-              //       alert: appState.currentThreat!,
-              //       onDismiss: () => appState.dismissCurrentThreat(),
-              //       onSendWhatsApp: () {
-              //         showModalBottomSheet(
-              //           context: context,
-              //           isScrollControlled: true,
-              //           backgroundColor: Colors.transparent,
-              //           builder: (context) => WhatsAppModal(
-              //             alert: appState.currentThreat!,
-              //             phoneNumbers: appState.phoneNumbers,
-              //           ),
-              //         );
-              //       },
-              //     ),
-              //   ),
-
               // Camera View - Takes remaining space
               if (hasCameras)
                 Expanded(
@@ -193,18 +173,31 @@ class _MonitorTabState extends State<MonitorTab> {
       );
     }
     
-    // RTSP Camera
+    // RTSP Camera Mode
     if (appState.videoSource == 'rtsp') {
       String cameraName = "RTSP CAM";
+      String rtspUrl = "";
+
       if (appState.rtspConfigs.isNotEmpty) {
         cameraName = appState.rtspConfigs[0]['name'] ?? "RTSP CAM";
+        rtspUrl = appState.rtspConfigs[0]['url'] ?? "";
+      }
+      
+      Widget? rtspFeedWidget;
+      if (rtspUrl.isNotEmpty) {
+        rtspFeedWidget = RtspCameraView(
+          rtspUrl: rtspUrl,
+          onFrameCaptured: (bytes, width, height) {
+            detectionProvider.processRtspFrame(bytes, width, height);
+          },
+        );
       }
       
       return CameraView(
-        isLive: true,
+        isLive: detectionProvider.isRtspStarted,
         cameraId: cameraName,
         threatDetected: appState.currentThreat != null,
-        cameraFeed: null,
+        cameraFeed: rtspFeedWidget,
         personDetectionEnabled: appState.detectionSettings['intrusion'] ?? true,
         fireDetectionEnabled: appState.detectionSettings['fire'] ?? true,
         onPersonDetectionToggle: () => appState.toggleDetectionSetting('intrusion'),
