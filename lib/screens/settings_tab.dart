@@ -398,90 +398,138 @@ class _SettingsTabState extends State<SettingsTab> {
                     
                     // Connect/Disconnect Button
                     SizedBox(
-                      width: double.infinity,
-                      child: appState.isConnected
-                          ? ElevatedButton(
-                              onPressed: () async {
-                                // Stop all video feeds and motion streams
-                                await detectionProvider.stopCamera();
-                                await detectionProvider.stopRtspStream();
-                                detectionProvider.stopDetection();
-                                appState.setConnected(false);
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFFef4444).withOpacity(0.2),
-                                padding: const EdgeInsets.symmetric(vertical: 14),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                              ),
-                              child: const Text('Disconnect', style: TextStyle(color: Color(0xFFf87171), fontWeight: FontWeight.w600)),
-                            )
-                          : Container(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  colors: _videoSource == 'upload'
-                                      ? [const Color(0xFFf97316), const Color(0xFFea580c)]
-                                      : [const Color(0xFF3b82f6), const Color(0xFF2563eb)],
-                                ),
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                              child: ElevatedButton(
-                                onPressed: () async {
-                                  if (_videoSource == 'rtsp') {
-                                    bool allFilled = true;
-                                    for (var controller in _rtspControllers) {
-                                      if (controller.text.trim().isEmpty) {
-                                        allFilled = false;
-                                        break;
-                                      }
-                                    }
-                                    if (!allFilled) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(content: Text('Please enter all RTSP URLs'), backgroundColor: Color(0xFFef4444)),
-                                      );
-                                      return;
-                                    }
+  width: double.infinity,
+  child: appState.isConnected
+      ? ElevatedButton(
+          onPressed: () async {
+            // Stop all video feeds and motion streams
+            await detectionProvider.stopCamera();
+            await detectionProvider.stopRtspStream();
+            detectionProvider.stopDetection();
 
-                                    // 1. Save RTSP configurations
-                                    List<String> urls = _rtspControllers.map((c) => c.text.trim()).toList();
-                                    appState.setRtspUrls(urls);
-                                    await _saveRtspConfigs();
+            // Cancel any active arming delay
+            detectionProvider.homeModeService.cancelGracePeriod();
 
-                                    // 2. Stop phone camera & initialize RTSP background stream
-                                    await detectionProvider.stopCamera();
-                                    await detectionProvider.startRtspStream();
-                                  } else if (_videoSource == 'camera') {
-                                    // Stop RTSP stream & start phone camera
-                                    await detectionProvider.stopRtspStream();
-                                    await detectionProvider.startCamera();
-                                    if (appState.isHomeMode) detectionProvider.startDetection();
-                                  } else if (_videoSource == 'upload') {
-                                    // Clean active streams for test upload
-                                    await detectionProvider.stopCamera();
-                                    await detectionProvider.stopRtspStream();
-                                  }
-
-                                  appState.setConnected(true);
-                                },
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: Colors.transparent,
-                                  shadowColor: Colors.transparent,
-                                  padding: const EdgeInsets.symmetric(vertical: 14),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(_videoSource == 'upload' ? Icons.play_arrow : LucideIcons.link, size: 20, color: Colors.white),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      _videoSource == 'upload' ? 'Start Video Test' : _videoSource == 'rtsp' ? 'Connect RTSP Cameras' : 'Start Camera',
-                                      style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+            appState.setConnected(false);
+          },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFFef4444).withOpacity(0.2),
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+          ),
+          child: const Text(
+            'Disconnect',
+            style: TextStyle(
+              color: Color(0xFFf87171),
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        )
+      : Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: _videoSource == 'upload'
+                  ? [const Color(0xFFf97316), const Color(0xFFea580c)]
+                  : [const Color(0xFF3b82f6), const Color(0xFF2563eb)],
+            ),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: ElevatedButton(
+            onPressed: () async {
+              if (_videoSource == 'rtsp') {
+                bool allFilled = true;
+                for (var controller in _rtspControllers) {
+                  if (controller.text.trim().isEmpty) {
+                    allFilled = false;
+                    break;
+                  }
+                }
+                if (!allFilled) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Please enter all RTSP URLs'),
+                      backgroundColor: Color(0xFFef4444),
                     ),
+                  );
+                  return;
+                }
+
+                // 1. Save RTSP configurations
+                List<String> urls = _rtspControllers
+                    .map((c) => c.text.trim())
+                    .toList();
+                appState.setRtspUrls(urls);
+                await _saveRtspConfigs();
+
+                // 2. Stop phone camera & initialize RTSP background stream
+                await detectionProvider.stopCamera();
+                await detectionProvider.startRtspStream();
+              } else if (_videoSource == 'camera') {
+                // Stop RTSP stream & start phone camera
+                await detectionProvider.stopRtspStream();
+                await detectionProvider.startCamera();
+
+                if (appState.isHomeMode) {
+                  // Start detection pipeline
+                  detectionProvider.startDetection();
+
+                  // Trigger the 60-second grace period so user can leave without tripping alarms
+                  detectionProvider.homeModeService
+                      .startArmingGracePeriod(durationSeconds: 60);
+
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('🛡️ System arming... You have 60 seconds to exit.'),
+                      backgroundColor: Color(0xFF3b82f6),
+                      duration: Duration(seconds: 4),
+                    ),
+                  );
+                }
+              } else if (_videoSource == 'upload') {
+                // Clean active streams for test upload
+                await detectionProvider.stopCamera();
+                await detectionProvider.stopRtspStream();
+              }
+
+              appState.setConnected(true);
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.transparent,
+              shadowColor: Colors.transparent,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  _videoSource == 'upload'
+                      ? Icons.play_arrow
+                      : LucideIcons.link,
+                  size: 20,
+                  color: Colors.white,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  _videoSource == 'upload'
+                      ? 'Start Video Test'
+                      : _videoSource == 'rtsp'
+                          ? 'Connect RTSP Cameras'
+                          : 'Start Camera',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+),
                   ],
                 ),
               ),

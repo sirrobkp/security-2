@@ -51,6 +51,11 @@ class DetectionProvider extends ChangeNotifier {
   bool get isSosTriggered => _isSosTriggered;
   bool get sosEnabled => _sosEnabled;
 
+  // Grace Period & HomeModeService Exponents
+  HomeModeService get homeModeService => _homeModeService;
+  bool get isGracePeriodActive => _homeModeService.isGracePeriodActive;
+  int get gracePeriodSecondsRemaining => _homeModeService.gracePeriodSecondsRemaining;
+
   // CRITICAL FIX: Enforce sequential pipeline setup to avoid race conditions with native permissions
   Future<void> initializeServices() async {
     print('🚀 [Lifecycle] Initializing structural device permissions...');
@@ -158,6 +163,18 @@ class DetectionProvider extends ChangeNotifier {
     }
   }
 
+  /// Triggers the 1-minute arming delay (Grace Period)
+  void startArmingGracePeriod({int durationSeconds = 60}) {
+    _homeModeService.startArmingGracePeriod(durationSeconds: durationSeconds);
+    notifyListeners();
+  }
+
+  /// Cancels the arming delay if camera is stopped early
+  void cancelGracePeriod() {
+    _homeModeService.cancelGracePeriod();
+    notifyListeners();
+  }
+
   Future<void> startCamera() async {
     if (!_isCameraInitialized || _cameraController == null) {
       print('⚠️ Cannot start camera - not initialized');
@@ -190,6 +207,9 @@ class DetectionProvider extends ChangeNotifier {
       _isCameraStarted = false;
       _isDetecting = false;
       
+      // Cancel active grace period timer if active
+      cancelGracePeriod();
+
       // Cleanly dismantle isolate
       await _homeModeService.terminateIsolate();
       _homeModeService.reset();
@@ -217,6 +237,7 @@ class DetectionProvider extends ChangeNotifier {
   Future<void> stopRtspStream() async {
     _isRtspStarted = false;
     _isDetecting = false;
+    cancelGracePeriod();
     await _homeModeService.terminateIsolate();
     _homeModeService.reset();
     notifyListeners();
@@ -258,6 +279,7 @@ class DetectionProvider extends ChangeNotifier {
 
   void stopDetection() {
     _isDetecting = false;
+    cancelGracePeriod();
     _homeModeService.reset();
     notifyListeners();
   }
@@ -339,6 +361,15 @@ class DetectionProvider extends ChangeNotifier {
     _homeModeService.onObjectsDetected = (detections) {
       print('🔴🔴🔴🔴🔴 PERSON DETECTED BY MOTION! 🔴🔴🔴🔴🔴');
       _handleThreatDetections(detections);
+    };
+
+    // Grace Period listeners to notify UI rebuilds during arming
+    _homeModeService.onGracePeriodTick = (secondsRemaining) {
+      notifyListeners();
+    };
+
+    _homeModeService.onArmed = () {
+      notifyListeners();
     };
 
     _streetModeService.onTheftDetected = () {
