@@ -12,6 +12,7 @@ class CameraView extends StatefulWidget {
   final Widget? cameraFeed;
   final VoidCallback? onPersonDetectionToggle;
   final VoidCallback? onFireDetectionToggle;
+  final VoidCallback? onDoubleTap; // Added double tap callback parameter
   final bool personDetectionEnabled;
   final bool fireDetectionEnabled;
 
@@ -23,6 +24,7 @@ class CameraView extends StatefulWidget {
     this.cameraFeed,
     this.onPersonDetectionToggle,
     this.onFireDetectionToggle,
+    this.onDoubleTap,
     this.personDetectionEnabled = true,
     this.fireDetectionEnabled = true,
   });
@@ -107,63 +109,67 @@ class _CameraViewState extends State<CameraView>
             borderRadius: BorderRadius.circular(16),
             child: AspectRatio(
               aspectRatio: 16 / 9,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  // Camera Feed
-                  Container(
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [Color(0xFF0D1117), Color(0xFF1A2332)],
+              child: GestureDetector(
+                onDoubleTap: widget.onDoubleTap, // Triggers camera shutdown on double tap
+                behavior: HitTestBehavior.opaque,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // Camera Feed
+                    Container(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xFF0D1117), Color(0xFF1A2332)],
+                        ),
                       ),
+                      child: widget.cameraFeed ?? _buildPlaceholderFeed(),
                     ),
-                    child: widget.cameraFeed ?? _buildPlaceholderFeed(),
-                  ),
 
-                  // Grid Overlay - Smaller squares (more grid lines)
-                  CustomPaint(
-                    painter: SurveillanceGridPainter(
-                      threatDetected: widget.threatDetected,
+                    // Grid Overlay - Smaller squares (more grid lines)
+                    CustomPaint(
+                      painter: SurveillanceGridPainter(
+                        threatDetected: widget.threatDetected,
+                      ),
+                      size: Size.infinite,
                     ),
-                    size: Size.infinite,
-                  ),
 
-                  // Scan Line Animation
-                  _buildScanLine(),
+                    // Scan Line Animation
+                    _buildScanLine(),
 
-                  // LIVE Badge (Top Left)
-                  Positioned(
-                    top: 12,
-                    left: 12,
-                    child: _buildLiveBadge(),
-                  ),
+                    // LIVE Badge (Top Left)
+                    Positioned(
+                      top: 12,
+                      left: 12,
+                      child: _buildLiveBadge(),
+                    ),
 
-                  // Camera Info Badge (Top Right)
-                  Positioned(
-                    top: 12,
-                    right: 12,
-                    child: _buildCameraInfoBadge(),
-                  ),
+                    // Camera Info Badge (Top Right)
+                    Positioned(
+                      top: 12,
+                      right: 12,
+                      child: _buildCameraInfoBadge(),
+                    ),
 
-                  // Timestamp (Bottom Left)
-                  Positioned(
-                    bottom: 12,
-                    left: 12,
-                    child: _buildTimestamp(),
-                  ),
+                    // Timestamp (Bottom Left)
+                    Positioned(
+                      bottom: 12,
+                      left: 12,
+                      child: _buildTimestamp(),
+                    ),
 
-                  // Status Icons (Bottom Right)
-                  Positioned(
-                    bottom: 12,
-                    right: 12,
-                    child: _buildStatusIcons(),
-                  ),
+                    // Status Icons (Bottom Right)
+                    Positioned(
+                      bottom: 12,
+                      right: 12,
+                      child: _buildStatusIcons(),
+                    ),
 
-                  // Threat Detection Overlay - MODIFIED: Only dim overlay, no bounding box
-                  if (widget.threatDetected) _buildThreatOverlay(),
-                ],
+                    // Threat Detection Overlay - MODIFIED: Only dim overlay, no bounding box
+                    if (widget.threatDetected) _buildThreatOverlay(),
+                  ],
+                ),
               ),
             ),
           ),
@@ -327,10 +333,6 @@ class _CameraViewState extends State<CameraView>
           decoration: BoxDecoration(
             color: Colors.black.withOpacity(0.5),
             borderRadius: BorderRadius.circular(20),
-            // border: Border.all(
-            //   color: const Color(0xFF00D4FF).withOpacity(0.3),
-            //   width: 0.5,
-            // ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -365,7 +367,6 @@ class _CameraViewState extends State<CameraView>
     );
   }
 
-  // MODIFIED: Only dim overlay - NO bounding box, NO red rectangle
   Widget _buildThreatOverlay() {
     return Positioned.fill(
       child: Container(
@@ -375,7 +376,6 @@ class _CameraViewState extends State<CameraView>
   }
 }
 
-// Custom Painter for Surveillance Grid - PERFECT SQUARES
 class SurveillanceGridPainter extends CustomPainter {
   final bool threatDetected;
 
@@ -391,31 +391,26 @@ class SurveillanceGridPainter extends CustomPainter {
     final double width = size.width;
     final double height = size.height;
 
-    // Horizontal lines for 9 rows (creates square cells with 16 columns)
     for (int i = 1; i <= 8; i++) {
       final y = (height / 9) * i;
       canvas.drawLine(Offset(0, y), Offset(width, y), paint);
     }
 
-    // Vertical lines for 16 columns (creates square cells with 9 rows)
     for (int i = 1; i <= 15; i++) {
       final x = (width / 16) * i;
       canvas.drawLine(Offset(x, 0), Offset(x, height), paint);
     }
 
-    // Corner bracket markers
     final cornerPaint = Paint()
       ..color = const Color(0xFF00D4FF).withOpacity(0.6)
       ..strokeWidth = 1.5
       ..style = PaintingStyle.stroke;
 
-    // Draw corner brackets
     _drawCornerBracket(canvas, Offset(0, 0), cornerPaint, isTopLeft: true);
     _drawCornerBracket(canvas, Offset(width, 0), cornerPaint, isTopRight: true);
     _drawCornerBracket(canvas, Offset(0, height), cornerPaint, isBottomLeft: true);
     _drawCornerBracket(canvas, Offset(width, height), cornerPaint, isBottomRight: true);
 
-    // Center crosshair
     final crosshairPaint = Paint()
       ..color = const Color(0xFF00FF88).withOpacity(0.4)
       ..strokeWidth = 1.2

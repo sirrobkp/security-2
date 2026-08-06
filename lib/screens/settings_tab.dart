@@ -481,7 +481,7 @@ class _SettingsTabState extends State<SettingsTab> {
 
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
-                      content: Text('🛡️ System arming... You have 60 seconds to exit.'),
+                      content: Text('System arming... You have 60 seconds to exit.'),
                       backgroundColor: Color(0xFF3b82f6),
                       duration: Duration(seconds: 4),
                     ),

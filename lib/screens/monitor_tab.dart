@@ -41,6 +41,24 @@ class _MonitorTabState extends State<MonitorTab> {
     setState(() {});
   }
 
+  /// Helper to toggle/start the camera stream directly from the monitor view
+  Future<void> _handleCameraTap(DetectionProvider detectionProvider, AppState appState) async {
+    if (detectionProvider.isCameraStarted) {
+      await detectionProvider.stopCamera();
+    } else {
+      if (!appState.isConnected) {
+        appState.setConnected(true);
+      }
+      
+      if (!detectionProvider.isCameraInitialized) {
+        await detectionProvider.initializeServices();
+      }
+      
+      await detectionProvider.startCamera();
+      detectionProvider.startDetection();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Consumer4<AppState, DetectionProvider, SubscriptionProvider, AuthProvider>(
@@ -82,16 +100,24 @@ class _MonitorTabState extends State<MonitorTab> {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.all(24),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF1f2937).withOpacity(0.5),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            LucideIcons.videoOff,
-                            size: 48,
-                            color: Colors.white.withOpacity(0.3),
+                        // Clickable camera container icon
+                        GestureDetector(
+                          onTap: () => _handleCameraTap(detectionProvider, appState),
+                          child: Container(
+                            padding: const EdgeInsets.all(24),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1f2937).withOpacity(0.5),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Colors.white.withOpacity(0.1),
+                                width: 2,
+                              ),
+                            ),
+                            child: Icon(
+                              LucideIcons.videoOff,
+                              size: 48,
+                              color: Colors.white.withOpacity(0.5),
+                            ),
                           ),
                         ),
                         const SizedBox(height: 24),
@@ -100,9 +126,18 @@ class _MonitorTabState extends State<MonitorTab> {
                           style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
                         ),
                         const SizedBox(height: 8),
-                        Text(
-                          maxCameras == 0 ? 'Subscribe to add cameras' : 'Connect cameras in settings',
-                          style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 14),
+                        GestureDetector(
+                          onTap: () => _handleCameraTap(detectionProvider, appState),
+                          child: Text(
+                            maxCameras == 0 
+                                ? 'Subscribe to add cameras' 
+                                : 'Tap icon to start camera stream',
+                            style: TextStyle(
+                              color: maxCameras == 0 ? Colors.white.withOpacity(0.5) : const Color(0xFF60a5fa), 
+                              fontSize: 14,
+                              fontWeight: maxCameras == 0 ? FontWeight.normal : FontWeight.w500,
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -145,17 +180,31 @@ class _MonitorTabState extends State<MonitorTab> {
   Widget _buildCameraView(AppState appState, DetectionProvider detectionProvider) {
     // Phone Camera
     if (appState.videoSource == 'camera') {
-      return CameraView(
-        isLive: detectionProvider.isCameraStarted,
-        cameraId: "PHONE CAM",
-        threatDetected: appState.currentThreat != null,
-        cameraFeed: detectionProvider.cameraController != null && detectionProvider.isCameraStarted
-            ? CameraPreview(detectionProvider.cameraController!)
-            : null,
-        personDetectionEnabled: appState.detectionSettings['intrusion'] ?? true,
-        fireDetectionEnabled: appState.detectionSettings['fire'] ?? true,
-        onPersonDetectionToggle: () => appState.toggleDetectionSetting('intrusion'),
-        onFireDetectionToggle: () => appState.toggleDetectionSetting('fire'),
+      final bool isLive = detectionProvider.isCameraStarted;
+
+      return GestureDetector(
+        onTap: () {
+          if (!isLive) {
+            _handleCameraTap(detectionProvider, appState);
+          }
+        },
+        child: CameraView(
+          isLive: isLive,
+          cameraId: "PHONE CAM",
+          threatDetected: appState.currentThreat != null,
+          cameraFeed: detectionProvider.cameraController != null && isLive
+              ? CameraPreview(detectionProvider.cameraController!)
+              : null,
+          onDoubleTap: () async {
+            if (detectionProvider.isCameraStarted) {
+              await detectionProvider.stopCamera();
+            }
+          },
+          personDetectionEnabled: appState.detectionSettings['intrusion'] ?? true,
+          fireDetectionEnabled: appState.detectionSettings['fire'] ?? true,
+          onPersonDetectionToggle: () => appState.toggleDetectionSetting('intrusion'),
+          onFireDetectionToggle: () => appState.toggleDetectionSetting('fire'),
+        ),
       );
     }
     
@@ -166,6 +215,11 @@ class _MonitorTabState extends State<MonitorTab> {
         cameraId: "TEST",
         threatDetected: appState.currentThreat != null,
         cameraFeed: VideoPlayer(_videoController!),
+        onDoubleTap: () async {
+          if (detectionProvider.isCameraStarted) {
+            await detectionProvider.stopCamera();
+          }
+        },
         personDetectionEnabled: appState.detectionSettings['intrusion'] ?? true,
         fireDetectionEnabled: appState.detectionSettings['fire'] ?? true,
         onPersonDetectionToggle: () => appState.toggleDetectionSetting('intrusion'),
@@ -198,6 +252,11 @@ class _MonitorTabState extends State<MonitorTab> {
         cameraId: cameraName,
         threatDetected: appState.currentThreat != null,
         cameraFeed: rtspFeedWidget,
+        onDoubleTap: () async {
+          if (detectionProvider.isCameraStarted || detectionProvider.isRtspStarted) {
+            await detectionProvider.stopCamera();
+          }
+        },
         personDetectionEnabled: appState.detectionSettings['intrusion'] ?? true,
         fireDetectionEnabled: appState.detectionSettings['fire'] ?? true,
         onPersonDetectionToggle: () => appState.toggleDetectionSetting('intrusion'),
@@ -205,16 +264,24 @@ class _MonitorTabState extends State<MonitorTab> {
       );
     }
     
-    // Fallback offline
-    return CameraView(
-      isLive: false,
-      cameraId: "OFFLINE",
-      threatDetected: false,
-      cameraFeed: null,
-      personDetectionEnabled: appState.detectionSettings['intrusion'] ?? true,
-      fireDetectionEnabled: appState.detectionSettings['fire'] ?? true,
-      onPersonDetectionToggle: () => appState.toggleDetectionSetting('intrusion'),
-      onFireDetectionToggle: () => appState.toggleDetectionSetting('fire'),
+    // Fallback offline view wrapped with tap trigger
+    return GestureDetector(
+      onTap: () => _handleCameraTap(detectionProvider, appState),
+      child: CameraView(
+        isLive: false,
+        cameraId: "OFFLINE",
+        threatDetected: false,
+        cameraFeed: null,
+        onDoubleTap: () async {
+          if (detectionProvider.isCameraStarted) {
+            await detectionProvider.stopCamera();
+          }
+        },
+        personDetectionEnabled: appState.detectionSettings['intrusion'] ?? true,
+        fireDetectionEnabled: appState.detectionSettings['fire'] ?? true,
+        onPersonDetectionToggle: () => appState.toggleDetectionSetting('intrusion'),
+        onFireDetectionToggle: () => appState.toggleDetectionSetting('fire'),
+      ),
     );
   }
 }
