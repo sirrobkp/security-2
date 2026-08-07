@@ -12,7 +12,7 @@ class CameraView extends StatefulWidget {
   final Widget? cameraFeed;
   final VoidCallback? onPersonDetectionToggle;
   final VoidCallback? onFireDetectionToggle;
-  final VoidCallback? onDoubleTap; // Added double tap callback parameter
+  final VoidCallback? onDoubleTap;
   final bool personDetectionEnabled;
   final bool fireDetectionEnabled;
 
@@ -110,7 +110,7 @@ class _CameraViewState extends State<CameraView>
             child: AspectRatio(
               aspectRatio: 16 / 9,
               child: GestureDetector(
-                onDoubleTap: widget.onDoubleTap, // Triggers camera shutdown on double tap
+                onDoubleTap: widget.onDoubleTap,
                 behavior: HitTestBehavior.opaque,
                 child: Stack(
                   fit: StackFit.expand,
@@ -127,7 +127,7 @@ class _CameraViewState extends State<CameraView>
                       child: widget.cameraFeed ?? _buildPlaceholderFeed(),
                     ),
 
-                    // Grid Overlay - Smaller squares (more grid lines)
+                    // Grid Overlay
                     CustomPaint(
                       painter: SurveillanceGridPainter(
                         threatDetected: widget.threatDetected,
@@ -166,7 +166,7 @@ class _CameraViewState extends State<CameraView>
                       child: _buildStatusIcons(),
                     ),
 
-                    // Threat Detection Overlay - MODIFIED: Only dim overlay, no bounding box
+                    // Threat Detection Overlay
                     if (widget.threatDetected) _buildThreatOverlay(),
                   ],
                 ),
