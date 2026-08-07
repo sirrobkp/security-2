@@ -11,7 +11,6 @@ class CameraView extends StatefulWidget {
   final Widget? cameraFeed;
   final VoidCallback? onPersonDetectionToggle;
   final VoidCallback? onFireDetectionToggle;
-  final VoidCallback? onDoubleTap;
   final bool personDetectionEnabled;
   final bool fireDetectionEnabled;
 
@@ -23,7 +22,6 @@ class CameraView extends StatefulWidget {
     this.cameraFeed,
     this.onPersonDetectionToggle,
     this.onFireDetectionToggle,
-    this.onDoubleTap,
     this.personDetectionEnabled = true,
     this.fireDetectionEnabled = true,
   });
@@ -32,8 +30,7 @@ class CameraView extends StatefulWidget {
   State<CameraView> createState() => _CameraViewState();
 }
 
-class _CameraViewState extends State<CameraView>
-    with TickerProviderStateMixin {
+class _CameraViewState extends State<CameraView> with TickerProviderStateMixin {
   late AnimationController _scanLineController;
   late AnimationController _livePulseController;
   late AnimationController _threatBorderController;
@@ -43,22 +40,22 @@ class _CameraViewState extends State<CameraView>
   @override
   void initState() {
     super.initState();
-    
+
     _scanLineController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 3),
     )..repeat();
-    
+
     _livePulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 800),
     )..repeat(reverse: true);
-    
+
     _threatBorderController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 500),
     )..repeat(reverse: true);
-    
+
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (mounted) {
         setState(() {
@@ -108,67 +105,63 @@ class _CameraViewState extends State<CameraView>
             borderRadius: BorderRadius.circular(16),
             child: AspectRatio(
               aspectRatio: 16 / 9,
-              child: GestureDetector(
-                onDoubleTap: widget.onDoubleTap,
-                behavior: HitTestBehavior.opaque,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // Camera Feed
-                    Container(
-                      decoration: const BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [Color(0xFF0D1117), Color(0xFF1A2332)],
-                        ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // Camera Feed Container
+                  Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xFF0D1117), Color(0xFF1A2332)],
                       ),
-                      child: widget.cameraFeed ?? _buildPlaceholderFeed(),
                     ),
+                    child: widget.cameraFeed ?? _buildPlaceholderFeed(),
+                  ),
 
-                    // Grid Overlay
-                    CustomPaint(
-                      painter: SurveillanceGridPainter(
-                        threatDetected: widget.threatDetected,
-                      ),
-                      size: Size.infinite,
+                  // Grid Overlay
+                  CustomPaint(
+                    painter: SurveillanceGridPainter(
+                      threatDetected: widget.threatDetected,
                     ),
+                    size: Size.infinite,
+                  ),
 
-                    // Scan Line Animation
-                    _buildScanLine(),
+                  // Scan Line Animation
+                  _buildScanLine(),
 
-                    // LIVE Badge (Top Left)
-                    Positioned(
-                      top: 12,
-                      left: 12,
-                      child: _buildLiveBadge(),
-                    ),
+                  // LIVE Badge (Top Left)
+                  Positioned(
+                    top: 12,
+                    left: 12,
+                    child: _buildLiveBadge(),
+                  ),
 
-                    // Camera Info Badge (Top Right)
-                    Positioned(
-                      top: 12,
-                      right: 12,
-                      child: _buildCameraInfoBadge(),
-                    ),
+                  // Camera Info Badge (Top Right)
+                  Positioned(
+                    top: 12,
+                    right: 12,
+                    child: _buildCameraInfoBadge(),
+                  ),
 
-                    // Timestamp (Bottom Left)
-                    Positioned(
-                      bottom: 12,
-                      left: 12,
-                      child: _buildTimestamp(),
-                    ),
+                  // Timestamp (Bottom Left)
+                  Positioned(
+                    bottom: 12,
+                    left: 12,
+                    child: _buildTimestamp(),
+                  ),
 
-                    // Status Icons (Bottom Right)
-                    Positioned(
-                      bottom: 12,
-                      right: 12,
-                      child: _buildStatusIcons(),
-                    ),
+                  // Status Icons (Bottom Right)
+                  Positioned(
+                    bottom: 12,
+                    right: 12,
+                    child: _buildStatusIcons(),
+                  ),
 
-                    // Threat Detection Overlay
-                    if (widget.threatDetected) _buildThreatOverlay(),
-                  ],
-                ),
+                  // Threat Detection Overlay
+                  if (widget.threatDetected) _buildThreatOverlay(),
+                ],
               ),
             ),
           ),
