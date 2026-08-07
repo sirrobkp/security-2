@@ -41,23 +41,48 @@ class _MonitorTabState extends State<MonitorTab> {
     setState(() {});
   }
 
-  /// Helper to toggle/start the camera stream directly from the monitor view
-  Future<void> _handleCameraTap(DetectionProvider detectionProvider, AppState appState) async {
-    if (detectionProvider.isCameraStarted || detectionProvider.isRtspStarted) {
+  /// Exact replica of Settings "Start Camera / Connect" button logic
+  Future<void> _handleStartCamera(DetectionProvider detectionProvider, AppState appState) async {
+    final String videoSource = appState.videoSource;
+
+    if (videoSource == 'rtsp') {
       await detectionProvider.stopCamera();
-      appState.setConnected(false);
-    } else {
-      if (!appState.isConnected) {
-        appState.setConnected(true);
-      }
-      
-      if (!detectionProvider.isCameraInitialized) {
-        await detectionProvider.initializeServices();
-      }
-      
+      await detectionProvider.startRtspStream();
+    } else if (videoSource == 'camera') {
+      await detectionProvider.stopRtspStream();
       await detectionProvider.startCamera();
-      detectionProvider.startDetection();
+
+      if (appState.isHomeMode) {
+        detectionProvider.startDetection();
+        detectionProvider.homeModeService.startArmingGracePeriod(durationSeconds: 60);
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('System arming... You have 60 seconds to exit.'),
+              backgroundColor: Color(0xFF3b82f6),
+              duration: Duration(seconds: 4),
+            ),
+          );
+        }
+      }
+    } else if (videoSource == 'upload') {
+      await detectionProvider.stopCamera();
+      await detectionProvider.stopRtspStream();
     }
+
+    appState.setConnected(true);
+  }
+
+  /// Exact replica of Settings "Disconnect" button logic
+  Future<void> _handleDisconnect(DetectionProvider detectionProvider, AppState appState) async {
+    await detectionProvider.stopCamera();
+    await detectionProvider.stopRtspStream();
+    detectionProvider.stopDetection();
+
+    detectionProvider.homeModeService.cancelGracePeriod();
+
+    appState.setConnected(false);
   }
 
   @override
@@ -101,9 +126,9 @@ class _MonitorTabState extends State<MonitorTab> {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        // Clickable camera container icon
+                        // Clickable camera icon triggering exact Settings Connect logic
                         GestureDetector(
-                          onTap: () => _handleCameraTap(detectionProvider, appState),
+                          onTap: () => _handleStartCamera(detectionProvider, appState),
                           child: Container(
                             padding: const EdgeInsets.all(24),
                             decoration: BoxDecoration(
@@ -175,6 +200,7 @@ class _MonitorTabState extends State<MonitorTab> {
         cameraFeed: detectionProvider.cameraController != null && detectionProvider.isCameraStarted
             ? CameraPreview(detectionProvider.cameraController!)
             : null,
+        onDoubleTap: () => _handleDisconnect(detectionProvider, appState),
         personDetectionEnabled: appState.detectionSettings['intrusion'] ?? true,
         fireDetectionEnabled: appState.detectionSettings['fire'] ?? true,
         onPersonDetectionToggle: () => appState.toggleDetectionSetting('intrusion'),
@@ -189,6 +215,7 @@ class _MonitorTabState extends State<MonitorTab> {
         cameraId: "TEST",
         threatDetected: appState.currentThreat != null,
         cameraFeed: VideoPlayer(_videoController!),
+        onDoubleTap: () => _handleDisconnect(detectionProvider, appState),
         personDetectionEnabled: appState.detectionSettings['intrusion'] ?? true,
         fireDetectionEnabled: appState.detectionSettings['fire'] ?? true,
         onPersonDetectionToggle: () => appState.toggleDetectionSetting('intrusion'),
@@ -221,6 +248,7 @@ class _MonitorTabState extends State<MonitorTab> {
         cameraId: cameraName,
         threatDetected: appState.currentThreat != null,
         cameraFeed: rtspFeedWidget,
+        onDoubleTap: () => _handleDisconnect(detectionProvider, appState),
         personDetectionEnabled: appState.detectionSettings['intrusion'] ?? true,
         fireDetectionEnabled: appState.detectionSettings['fire'] ?? true,
         onPersonDetectionToggle: () => appState.toggleDetectionSetting('intrusion'),
@@ -234,6 +262,7 @@ class _MonitorTabState extends State<MonitorTab> {
       cameraId: "OFFLINE",
       threatDetected: false,
       cameraFeed: null,
+      onDoubleTap: () => _handleDisconnect(detectionProvider, appState),
       personDetectionEnabled: appState.detectionSettings['intrusion'] ?? true,
       fireDetectionEnabled: appState.detectionSettings['fire'] ?? true,
       onPersonDetectionToggle: () => appState.toggleDetectionSetting('intrusion'),
