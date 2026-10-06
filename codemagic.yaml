@@ -1,6 +1,6 @@
 workflows:
-  ios-workflow:
-    name: iOS Build
+  build-workflow:
+    name: iOS & Android Build
     max_build_duration: 30
     instance_type: mac_mini_m1
     environment:
@@ -22,24 +22,22 @@ workflows:
           rm -rf Pods Podfile.lock
           pod install --repo-update
           cd ..
+      - name: Build Android APK (Universal)
+        script: |
+          flutter build apk --release
       - name: Build iOS
         script: |
-          # Pure, unforced standard build pipeline
           flutter build ios --release --no-codesign
       - name: Create IPA
         script: |
-          # Create targets clearly from the project root directory
           mkdir -p build/ios/ipa
           mkdir -p build/ios/iphoneos/Payload
-          
-          # Copy app bundle into Payload
           cp -r build/ios/iphoneos/Runner.app build/ios/iphoneos/Payload/
-          
-          # Zip it up from the correct relative directory context
           cd build/ios/iphoneos
           zip -r ../ipa/Runner.ipa Payload
           cd ../../../
     artifacts:
+      - build/app/outputs/flutter-apk/*.apk
       - build/ios/ipa/Runner.ipa
       - build/ios/iphoneos/Runner.app
     publishing:
