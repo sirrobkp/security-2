@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:securevision_flutter/providers/admin_provider.dart';
+import 'package:securevision_flutter/screens/admin_panel_screen.dart';
 import 'package:securevision_flutter/widgets/subscription_guard.dart';
 import 'package:securevision_flutter/widgets/firebase_loader.dart';
 import 'package:securevision_flutter/providers/loader_provider.dart';
@@ -103,7 +105,8 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => DetectionProvider()),
         ChangeNotifierProvider(create: (_) => AuthProvider()),
         ChangeNotifierProvider(create: (_) => SubscriptionProvider()),
-        ChangeNotifierProvider(create: (_) => LoaderProvider()), // ADD THIS
+        ChangeNotifierProvider(create: (_) => LoaderProvider()),
+        ChangeNotifierProvider(create: (_) => AdminProvider()),
       ],
       child: Consumer<DetectionProvider>(
         builder: (context, detectionProvider, child) {
@@ -132,6 +135,7 @@ class MyApp extends StatelessWidget {
               '/forgot-password': (context) => const ForgotPasswordScreen(),
               '/profile': (context) => const ProfileScreen(),
               '/upgrade': (context) => const UpgradeScreen(),
+              '/admin': (context) => const AdminPanelScreen(),
             },
           );
         },
@@ -161,13 +165,13 @@ class _AuthWrapperState extends State<AuthWrapper> {
     final subProvider = Provider.of<SubscriptionProvider>(context, listen: false);
     final loaderProvider = Provider.of<LoaderProvider>(context, listen: false);
     
-    // Step 1: Loading Nixx Ai (0-25%)
+    // Step 1: Loading SecureVision (0-25%)
     loaderProvider.updateMessageIndex(0);
     loaderProvider.updateProgress(0.0);
     await Future.delayed(const Duration(milliseconds: 300));
     loaderProvider.updateProgress(0.25);
     
-    // Step 2: Connecting to Firebase (25-50%)
+    // Step 2: Connecting to Database (25-50%)
     loaderProvider.updateMessageIndex(1);
     await Future.delayed(const Duration(milliseconds: 200));
     loaderProvider.updateProgress(0.50);

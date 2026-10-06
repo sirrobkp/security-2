@@ -9,6 +9,7 @@ import '../providers/subscription_provider.dart';
 import '../widgets/phone_number_manager.dart';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import '../services/onvif_discovery_service.dart';
 
 class SettingsTab extends StatefulWidget {
   const SettingsTab({super.key});
@@ -21,6 +22,16 @@ class _SettingsTabState extends State<SettingsTab> {
   String _videoSource = 'camera';
   final List<TextEditingController> _rtspControllers = [];
   final List<TextEditingController> _cameraNameControllers = [];
+
+  // Network camera discovery (replaces manual RTSP URL entry).
+  final OnvifDiscoveryService _discoveryService = OnvifDiscoveryService();
+  List<DiscoveredCamera> _discoveredCameras = [];
+  bool _isScanning = false;
+  bool _hasScannedOnce = false;
+  // Tracks which discovered camera (by uuid) is assigned to each slot index,
+  // and whether that slot is currently resolving its stream URI.
+  final Map<int, String?> _assignedCameraUuid = {};
+  final Map<int, bool> _isResolvingSlot = {};
 
   @override
   void initState() {
@@ -85,6 +96,123 @@ class _SettingsTabState extends State<SettingsTab> {
     appState.saveRtspConfigs(configs);
     
     print('✅ RTSP configs saved: $configs');
+  }
+
+  Future<void> _scanForCameras() async {
+    setState(() => _isScanning = true);
+    try {
+      final cameras = await _discoveryService.scanForCameras();
+      // Best-effort manufacturer/model lookup so the list is readable.
+      await Future.wait(cameras.map(_discoveryService.fetchDeviceInfo));
+      if (!mounted) return;
+      setState(() {
+        _discoveredCameras = cameras;
+        _hasScannedOnce = true;
+      });
+      if (cameras.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No cameras found. Make sure your phone and cameras are on the same WiFi network.'),
+            backgroundColor: Color(0xFFef4444),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isScanning = false);
+    }
+  }
+
+  Future<void> _assignCameraToSlot(int slotIndex, DiscoveredCamera camera) async {
+    final credentials = await _promptForCredentials(camera);
+    if (credentials == null) return;
+
+    setState(() => _isResolvingSlot[slotIndex] = true);
+    final streamUri = await _discoveryService.resolveStreamUri(
+      camera: camera,
+      username: credentials.$1,
+      password: credentials.$2,
+    );
+    if (!mounted) return;
+    setState(() => _isResolvingSlot[slotIndex] = false);
+
+    if (streamUri == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not connect — check the camera username/password and try again.'),
+          backgroundColor: Color(0xFFef4444),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _assignedCameraUuid[slotIndex] = camera.uuid;
+      _rtspControllers[slotIndex].text = streamUri;
+      if (_cameraNameControllers[slotIndex].text.trim().isEmpty ||
+          _cameraNameControllers[slotIndex].text.startsWith('Camera ${slotIndex + 1}')) {
+        _cameraNameControllers[slotIndex].text = camera.displayName;
+      }
+    });
+  }
+
+  /// Small dialog asking for the camera's login — the one piece of info
+  /// WS-Discovery can't get automatically, since it's set on the camera
+  /// itself. Most consumer cameras ship with admin/admin or admin/blank.
+  Future<(String, String)?> _promptForCredentials(DiscoveredCamera camera) {
+    final userController = TextEditingController(text: 'admin');
+    final passController = TextEditingController();
+    return showDialog<(String, String)>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF111827),
+        title: Text('Sign in to ${camera.displayName}', style: const TextStyle(color: Colors.white, fontSize: 16)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Enter the camera\'s login (found on its label or app — usually admin/admin by default).',
+              style: TextStyle(color: Colors.white.withOpacity(0.6), fontSize: 12),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: userController,
+              style: const TextStyle(color: Colors.white),
+              decoration: InputDecoration(
+                labelText: 'Username',
+                labelStyle: TextStyle(color: Colors.white.withOpacity(0.5)),
+                filled: true,
+                fillColor: Colors.white.withOpacity(0.05),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: passController,
+              obscureText: true,
+              style: const TextStyle(color: Colors.white),
+              decoration: InputDecoration(
+                labelText: 'Password',
+                labelStyle: TextStyle(color: Colors.white.withOpacity(0.5)),
+                filled: true,
+                fillColor: Colors.white.withOpacity(0.05),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text('Cancel', style: TextStyle(color: Colors.white.withOpacity(0.6))),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogContext, (userController.text.trim(), passController.text)),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF3b82f6)),
+            child: const Text('Connect', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -306,7 +434,8 @@ class _SettingsTabState extends State<SettingsTab> {
                       },
                     ),
                     
-                    // RTSP Settings
+                    // RTSP Settings — camera picked from a network scan,
+                    // never typed in by hand.
                     if (_videoSource == 'rtsp') ...[
                       const SizedBox(height: 16),
                       Container(
@@ -319,19 +448,58 @@ class _SettingsTabState extends State<SettingsTab> {
                               children: [
                                 Icon(FluentIcons.video_16_filled, color: const Color(0xFF60a5fa), size: 20),
                                 const SizedBox(width: 8),
-                                Text('Configure ${subscriptionProvider.maxAllowedCameras} RTSP Cameras',
-                                  style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
+                                Expanded(
+                                  child: Text('Assign ${subscriptionProvider.maxAllowedCameras} IP Camera(s)',
+                                    style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
+                                ),
                               ],
                             ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Make sure your phone is on the same WiFi as your cameras, then scan.',
+                              style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 12),
+                            ),
+                            const SizedBox(height: 12),
+
+                            // Scan button
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                onPressed: _isScanning ? null : _scanForCameras,
+                                icon: _isScanning
+                                    ? const SizedBox(
+                                        width: 16, height: 16,
+                                        child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF60a5fa)),
+                                      )
+                                    : const Icon(LucideIcons.wifi, color: Color(0xFF60a5fa), size: 18),
+                                label: Text(
+                                  _isScanning ? 'Scanning WiFi network...' : 'Scan Network for Cameras',
+                                  style: const TextStyle(color: Color(0xFF60a5fa), fontWeight: FontWeight.w600),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(vertical: 14),
+                                  side: const BorderSide(color: Color(0xFF3b82f6)),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                ),
+                              ),
+                            ),
                             const SizedBox(height: 16),
+
+                            // One picker per camera slot the user's plan allows.
                             ...List.generate(subscriptionProvider.maxAllowedCameras, (index) {
+                              final assignedUuid = _assignedCameraUuid[index];
+                              final isConnected = assignedUuid != null && _rtspControllers[index].text.isNotEmpty;
+                              final isResolving = _isResolvingSlot[index] ?? false;
+
                               return Container(
-                                margin: const EdgeInsets.only(bottom: 16),
+                                margin: const EdgeInsets.only(bottom: 12),
                                 padding: const EdgeInsets.all(12),
                                 decoration: BoxDecoration(
                                   color: Colors.white.withOpacity(0.02),
                                   borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(color: Colors.white.withOpacity(0.1)),
+                                  border: Border.all(
+                                    color: isConnected ? const Color(0xFF22c55e).withOpacity(0.5) : Colors.white.withOpacity(0.1),
+                                  ),
                                 ),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -358,25 +526,52 @@ class _SettingsTabState extends State<SettingsTab> {
                                             ),
                                           ),
                                         ),
+                                        if (isConnected)
+                                          const Icon(Icons.check_circle, color: Color(0xFF22c55e), size: 18),
                                       ],
                                     ),
                                     const SizedBox(height: 8),
-                                    TextField(
-                                      controller: _rtspControllers[index],
-                                      style: const TextStyle(color: Colors.white, fontSize: 13),
-                                      decoration: InputDecoration(
-                                        hintText: 'rtsp://username:password@ip:port/stream',
-                                        hintStyle: TextStyle(color: Colors.white.withOpacity(0.3), fontSize: 12),
-                                        filled: true,
-                                        fillColor: Colors.white.withOpacity(0.05),
-                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                        prefixIcon: Icon(Icons.link, color: const Color(0xFF60a5fa), size: 16),
+
+                                    if (isResolving)
+                                      const Padding(
+                                        padding: EdgeInsets.symmetric(vertical: 8),
+                                        child: Center(
+                                          child: SizedBox(
+                                            width: 18, height: 18,
+                                            child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF60a5fa)),
+                                          ),
+                                        ),
+                                      )
+                                    else if (_discoveredCameras.isEmpty)
+                                      Text(
+                                        _hasScannedOnce
+                                            ? 'No cameras found nearby. Try scanning again.'
+                                            : 'Tap "Scan Network for Cameras" above to find cameras.',
+                                        style: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 12),
+                                      )
+                                    else
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 8,
+                                        children: _discoveredCameras.map((camera) {
+                                          final isThisOneSelected = assignedUuid == camera.uuid;
+                                          return ChoiceChip(
+                                            label: Text(camera!.displayName, style: const TextStyle(fontSize: 12)),
+                                            avatar: Icon(FluentIcons.camera_16_regular,
+                                                size: 14, color: isThisOneSelected ? Colors.white : const Color(0xFF60a5fa)),
+                                            selected: isThisOneSelected,
+                                            onSelected: (_) => _assignCameraToSlot(index, camera),
+                                            selectedColor: const Color(0xFF3b82f6),
+                                            backgroundColor: Colors.white.withOpacity(0.05),
+                                            labelStyle: TextStyle(color: isThisOneSelected ? Colors.white : Colors.white.withOpacity(0.7)),
+                                          );
+                                        }).toList(),
                                       ),
-                                    ),
                                   ],
                                 ),
                               );
                             }),
+
                             Container(
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(color: const Color(0xFF3b82f6).withOpacity(0.1), borderRadius: BorderRadius.circular(12)),
@@ -384,7 +579,8 @@ class _SettingsTabState extends State<SettingsTab> {
                                 children: [
                                   const Icon(Icons.info_outline, color: Color(0xFF60a5fa), size: 16),
                                   const SizedBox(width: 8),
-                                  Expanded(child: Text('Example: rtsp://admin:password@192.168.1.100:554/stream1',
+                                  Expanded(child: Text(
+                                    'Cameras are found automatically via ONVIF. You only need the camera\'s login (usually printed on the device or its default admin/admin).',
                                     style: TextStyle(color: Colors.white.withOpacity(0.6), fontSize: 11))),
                                 ],
                               ),

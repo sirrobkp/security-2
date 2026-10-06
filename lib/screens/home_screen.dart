@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:securevision_flutter/screens/admin_panel_screen.dart';
 import 'package:securevision_flutter/screens/upgrade_screen.dart';
 import '../providers/app_state.dart';
 import '../providers/detection_provider.dart';
@@ -38,8 +39,7 @@ class _HomeScreenState extends State<HomeScreen> {
       // ONLY initialize camera (doesn't start stream)
       await detectionProvider.initCamera();
       
-      // REMOVED: Auto-start camera and detection
-      // User must click "Start Camera" button in settings
+      
     });
   }
 
@@ -73,7 +73,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (context) => const ProfileScreen(),
+                            builder: (context) => const AdminPanelScreen(),
                           ),
                         );
                       },

@@ -1,7 +1,7 @@
 enum SubscriptionTier {
   free,      // 1 camera - Free forever
   basic,     // 1 camera - 10,000 TZS
-  pro,       // 4 cameras - 50,000 TZS
+  pro,       // 4 cameras - 3,000 TZS/month (this is the "Premium" plan shown on the Upgrade screen)
   enterprise, // 8 cameras - 100,000 TZS
 }
 
@@ -16,10 +16,12 @@ class SubscriptionModel {
   final String status;
   final String paymentMethod;
 
+  // NOTE: these MUST stay in sync with the plan cards shown in upgrade_screen.dart.
+  // The Upgrade screen currently only sells SubscriptionTier.pro ("Premium") at 3,000 TZS.
   static const Map<SubscriptionTier, double> tierPrices = {
     SubscriptionTier.free: 0,
     SubscriptionTier.basic: 10000,
-    SubscriptionTier.pro: 50000,
+    SubscriptionTier.pro: 3000,
     SubscriptionTier.enterprise: 100000,
   };
 
@@ -146,5 +148,67 @@ class SubscriptionModel {
 
   bool get canAddMoreCameras {
     return maxCameras > 1;
+  }
+}
+
+/// Represents a user's claim that they've made a manual bank transfer for a
+/// subscription tier. Created by the app when the user taps "I've paid",
+/// and resolved (approved/rejected) from the Admin mini app.
+enum PaymentRequestStatus { pending, approved, rejected }
+
+class PaymentRequestModel {
+  final String id;
+  final String userId;
+  final String userEmail;
+  final SubscriptionTier tier;
+  final double amount;
+  final String reference;
+  final PaymentRequestStatus status;
+  final DateTime requestedAt;
+  final DateTime? resolvedAt;
+
+  PaymentRequestModel({
+    required this.id,
+    required this.userId,
+    required this.userEmail,
+    required this.tier,
+    required this.amount,
+    required this.reference,
+    required this.status,
+    required this.requestedAt,
+    this.resolvedAt,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'userId': userId,
+    'userEmail': userEmail,
+    'tier': tier.index,
+    'amount': amount,
+    'reference': reference,
+    'status': status.name,
+    'requestedAt': requestedAt.toIso8601String(),
+    'resolvedAt': resolvedAt?.toIso8601String(),
+  };
+
+  factory PaymentRequestModel.fromJson(Map<String, dynamic> json) {
+    return PaymentRequestModel(
+      id: json['id'] ?? '',
+      userId: json['userId'] ?? '',
+      userEmail: json['userEmail'] ?? '',
+      tier: SubscriptionTier.values[json['tier'] ?? 0],
+      amount: (json['amount'] ?? 0).toDouble(),
+      reference: json['reference'] ?? '',
+      status: PaymentRequestStatus.values.firstWhere(
+        (s) => s.name == json['status'],
+        orElse: () => PaymentRequestStatus.pending,
+      ),
+      requestedAt: json['requestedAt'] is String
+          ? DateTime.parse(json['requestedAt'])
+          : DateTime.now(),
+      resolvedAt: json['resolvedAt'] == null
+          ? null
+          : (json['resolvedAt'] is String ? DateTime.parse(json['resolvedAt']) : null),
+    );
   }
 }

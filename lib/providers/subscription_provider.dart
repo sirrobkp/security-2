@@ -111,6 +111,53 @@ class SubscriptionProvider extends ChangeNotifier {
     }
   }
 
+  // Submit a manual bank-transfer payment claim for approval.
+  // This does NOT activate the subscription — an admin must approve it
+  // from the Admin mini app (see admin_provider.dart) once the transfer
+  // is confirmed in the bank account.
+  Future<bool> submitPaymentRequest({
+    required AuthProvider authProvider,
+    required SubscriptionTier tier,
+    required String reference,
+  }) async {
+    if (authProvider.currentUser == null) {
+      _errorMessage = 'User not authenticated';
+      return false;
+    }
+
+    _isProcessing = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final requestId = 'pr_${DateTime.now().millisecondsSinceEpoch}';
+      final amount = SubscriptionModel.tierPrices[tier] ?? 0;
+
+      print('🏦 Submitting bank payment request: $requestId for tier $tier');
+
+      await _firestore.collection('paymentRequests').doc(requestId).set({
+        'id': requestId,
+        'userId': authProvider.currentUser!.uid,
+        'userEmail': authProvider.currentUser?.email ?? '',
+        'tier': tier.index,
+        'amount': amount,
+        'reference': reference,
+        'status': 'pending',
+        'requestedAt': FieldValue.serverTimestamp(),
+      });
+
+      print('✅ Payment request submitted');
+      return true;
+    } catch (e) {
+      print('❌ Payment request error: $e');
+      _errorMessage = e.toString();
+      return false;
+    } finally {
+      _isProcessing = false;
+      notifyListeners();
+    }
+  }
+
   // Simulate payment for testing
   Future<bool> simulatePayment({
     required AuthProvider authProvider,

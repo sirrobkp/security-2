@@ -6,8 +6,8 @@ class LoaderProvider extends ChangeNotifier {
   bool _isComplete = false;
   
   final List<String> _messages = [
-    "Loading Nixx Ai…",
-    "Connecting to Firebase…",
+    "Loading SecureVision…",
+    "Connecting to Database…",
     "Verifying your account…",
     "Loading subscription…",
   ];

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../providers/auth_provider.dart';
 import '../providers/subscription_provider.dart';
 import '../models/subscription_model.dart';
+import '../config/bank_config.dart';
 
 class UpgradeScreen extends StatefulWidget {
   const UpgradeScreen({super.key});
@@ -696,44 +698,39 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
 
     if (!context.mounted) return;
 
-    // showDialog(
-    //   context: context,
-    //   barrierDismissible: false,
-    //   builder: (context) => const Center(
-    //     child: CircularProgressIndicator(
-    //       color: Color(0xFF3b82f6),
-    //     ),
-    //   ),
-    // );
-
-    final success = await subProvider.processPayment(
-      authProvider: authProvider,
-      tier: SubscriptionTier.pro,
-      paymentMethod: 'simulation',
+    // Show the bank transfer details first — the Premium plan (TZS 3,000)
+    // is paid manually via bank transfer, then activated remotely by an
+    // admin once the payment is confirmed (see the Admin mini app).
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (context) => BankPaymentDialog(
+        tier: SubscriptionTier.pro,
+      ),
     );
 
-    if (context.mounted) Navigator.pop(context);
+    if (confirmed != true || !context.mounted) return;
 
-    if (success && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Successfully upgraded to Premium!'),
-          backgroundColor: Color(0xFF22c55e),
-          behavior: SnackBarBehavior.floating,
-          duration: Duration(seconds: 2),
-        ),
+    final reference =
+        'REF-${authProvider.currentUser!.uid.substring(0, 6).toUpperCase()}-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
+
+    final success = await subProvider.submitPaymentRequest(
+      authProvider: authProvider,
+      tier: SubscriptionTier.pro,
+      reference: reference,
+    );
+
+    if (!context.mounted) return;
+
+    if (success) {
+      showDialog(
+        context: context,
+        builder: (context) => _PaymentSubmittedDialog(reference: reference),
       );
-
-      await Future.delayed(const Duration(seconds: 1));
-
-      if (context.mounted) {
-        await subProvider.loadSubscription(authProvider.currentUser!.uid);
-        setState(() {});
-      }
-    } else if (context.mounted) {
+    } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(subProvider.errorMessage ?? 'Upgrade failed'),
+          content: Text(subProvider.errorMessage ?? 'Could not submit payment request'),
           backgroundColor: const Color(0xFFef4444),
           behavior: SnackBarBehavior.floating,
         ),
@@ -790,5 +787,290 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
         ),
       );
     }
+  }
+}
+
+/// Dialog shown right when a user taps to buy a paid plan — shows the bank
+/// account to transfer to, with tap-to-copy fields, and a final "I've Paid"
+/// confirmation that submits a pending request for admin approval.
+class BankPaymentDialog extends StatelessWidget {
+  final SubscriptionTier tier;
+
+  const BankPaymentDialog({super.key, required this.tier});
+
+  void _copy(BuildContext context, String label, String value) {
+    Clipboard.setData(ClipboardData(text: value));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$label copied'),
+        backgroundColor: const Color(0xFF3b82f6),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 1),
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, {required String label, required String value}) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.04),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.white.withOpacity(0.08)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 11),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          GestureDetector(
+            onTap: () => _copy(context, label, value),
+            child: Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: const Color(0xFF3b82f6).withOpacity(0.15),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Icon(LucideIcons.copy, size: 16, color: Color(0xFF60a5fa)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final amount = SubscriptionModel.tierPrices[tier] ?? 0;
+
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(24),
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF111827), Color(0xFF0a0e1a)],
+          ),
+          border: Border.all(color: Colors.white.withOpacity(0.08)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF7C3AED).withOpacity(0.2),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(LucideIcons.landmark, color: Color(0xFF7C3AED), size: 20),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text(
+                    'Bank Transfer Details',
+                    style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                GestureDetector(
+                  onTap: () => Navigator.pop(context, false),
+                  child: Icon(LucideIcons.x, color: Colors.white.withOpacity(0.4), size: 20),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              decoration: BoxDecoration(
+                color: const Color(0xFF7C3AED).withOpacity(0.12),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFF7C3AED).withOpacity(0.3)),
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    'Amount to send',
+                    style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 12),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'TZS ${amount.toStringAsFixed(0)}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            _row(context, label: 'Bank Name', value: BankConfig.bankName),
+            _row(context, label: 'Account Name', value: BankConfig.accountName),
+            _row(context, label: 'Account Number', value: BankConfig.accountNumber),
+            _row(context, label: 'Branch', value: BankConfig.branch),
+            _row(context, label: 'Swift Code', value: BankConfig.swiftCode),
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.03),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(LucideIcons.info, size: 14, color: Colors.white.withOpacity(0.4)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      BankConfig.instructions,
+                      style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 11.5, height: 1.4),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    onTap: () => Navigator.pop(context, false),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.06),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Center(
+                        child: Text('Cancel', style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w600)),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 2,
+                  child: GestureDetector(
+                    onTap: () => Navigator.pop(context, true),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(colors: [Color(0xFF7C3AED), Color(0xFF6D28D9)]),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Center(
+                        child: Text("I've Paid",
+                            style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PaymentSubmittedDialog extends StatelessWidget {
+  final String reference;
+  const _PaymentSubmittedDialog({required this.reference});
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Container(
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(24),
+          color: const Color(0xFF111827),
+          border: Border.all(color: Colors.white.withOpacity(0.08)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFF22c55e).withOpacity(0.15),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(LucideIcons.clock, color: Color(0xFF4ade80), size: 28),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Payment Submitted',
+              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'We\'ll activate your Premium plan as soon as your bank transfer is confirmed.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white.withOpacity(0.6), fontSize: 13, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.05),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                'Ref: $reference',
+                style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: GestureDetector(
+                onTap: () => Navigator.pop(context),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF3b82f6),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Center(
+                    child: Text('Got it', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
