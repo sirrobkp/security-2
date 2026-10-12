@@ -281,17 +281,17 @@ class _SettingsTabState extends State<SettingsTab> {
                   title: 'Home Mode Settings',
                   child: Column(
                     children: [
-                      _buildSliderSetting(
-                        title: 'Motion Sensitivity',
-                        description: 'Higher values require more movement to trigger',
-                        value: appState.securitySettings.motionThreshold,
-                        min: 10, max: 50,
-                        onChanged: (value) {
-                          appState.setMotionThreshold(value);
-                          detectionProvider.setMotionThreshold(value);
-                        },
-                      ),
-                      const SizedBox(height: 16),
+                      // _buildSliderSetting(
+                      //   title: 'Motion Sensitivity',
+                      //   description: 'Higher values require more movement to trigger',
+                      //   value: appState.securitySettings.motionThreshold,
+                      //   min: 10, max: 50,
+                      //   onChanged: (value) {
+                      //     appState.setMotionThreshold(value);
+                      //     detectionProvider.setMotionThreshold(value);
+                      //   },
+                      // ),
+                      // const SizedBox(height: 16),
                       _buildToggle('Motion Detection', 'Detect person movement',
                         appState.detectionSettings['motion'] ?? true,
                         () => detectionProvider.toggleDetectionSetting('motion')),
@@ -741,22 +741,22 @@ class _SettingsTabState extends State<SettingsTab> {
               const SizedBox(height: 20),
 
               // Detection Settings
-              _buildSection(
-                icon: Icons.shield_outlined,
-                iconColor: const Color(0xFFa855f7),
-                title: 'Detection Settings',
-                child: Column(
-                  children: [
-                    _buildToggle('Motion Detection', 'Detect person movement',
-                      appState.detectionSettings['motion'] ?? true,
-                      () => detectionProvider.toggleDetectionSetting('motion')),
-                    const SizedBox(height: 16),
-                    _buildToggle('Fire Detection', 'Detect fire in camera view',
-                      appState.detectionSettings['fire'] ?? true,
-                      () => detectionProvider.toggleDetectionSetting('fire')),
-                  ],
-                ),
-              ),
+              // _buildSection(
+              //   icon: Icons.shield_outlined,
+              //   iconColor: const Color(0xFFa855f7),
+              //   title: 'Detection Settings',
+              //   child: Column(
+              //     children: [
+              //       _buildToggle('Motion Detection', 'Detect person movement',
+              //         appState.detectionSettings['motion'] ?? true,
+              //         () => detectionProvider.toggleDetectionSetting('motion')),
+              //       const SizedBox(height: 16),
+              //       _buildToggle('Fire Detection', 'Detect fire in camera view',
+              //         appState.detectionSettings['fire'] ?? true,
+              //         () => detectionProvider.toggleDetectionSetting('fire')),
+              //     ],
+              //   ),
+              // ),
             ],
           ),
         );
