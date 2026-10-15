@@ -29,17 +29,14 @@ class _HomeScreenState extends State<HomeScreen> {
       final detectionProvider = context.read<DetectionProvider>();
       final appState = context.read<AppState>();
       
-      // Initialize services (but DON'T start camera or detection)
+      // initializeServices() already does everything needed, in order:
+      // camera permission -> initCamera() -> model isolate -> callbacks.
+      // (DON'T start camera or detection here.)
+      // Calling initializeModels()/initCamera() again afterwards re-spawned the
+      // isolate and replaced/disposed the CameraController, which could blank
+      // the preview and reset isCameraStarted if Start Camera was tapped meanwhile.
       await detectionProvider.initializeServices();
       detectionProvider.setAppState(appState);
-      
-      // Load detection models
-      await detectionProvider.initializeModels();
-      
-      // ONLY initialize camera (doesn't start stream)
-      await detectionProvider.initCamera();
-      
-      
     });
   }
 

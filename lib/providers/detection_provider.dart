@@ -57,7 +57,17 @@ class DetectionProvider extends ChangeNotifier {
   int get gracePeriodSecondsRemaining => _homeModeService.gracePeriodSecondsRemaining;
 
   // CRITICAL FIX: Enforce sequential pipeline setup to avoid race conditions with native permissions
-  Future<void> initializeServices() async {
+  Future<void>? _initFuture;
+
+  /// Safe to call from anywhere: concurrent callers share one run, and a
+  /// finished run clears itself so a later call can retry (e.g. after the
+  /// user grants camera permission in system settings).
+  Future<void> initializeServices() {
+    return _initFuture ??=
+        _initializeServicesImpl().whenComplete(() => _initFuture = null);
+  }
+
+  Future<void> _initializeServicesImpl() async {
     print('🚀 [Lifecycle] Initializing structural device permissions...');
     try {
       // 1. Resolve camera access permissions explicitly
@@ -91,6 +101,9 @@ class DetectionProvider extends ChangeNotifier {
   }
 
   Future<void> initCamera() async {
+    // Idempotent: a stray second call must never dispose/replace a live controller.
+    if (_isCameraInitialized && _cameraController?.value.isInitialized == true) return;
+
     try {
       final cameras = await availableCameras();
       if (cameras.isEmpty) throw Exception('No cameras available');
@@ -104,6 +117,11 @@ class DetectionProvider extends ChangeNotifier {
       }
       
       final selectedCamera = backCamera ?? cameras.first;
+
+      // A previous failed attempt may have left a dead controller behind.
+      await _cameraController?.dispose();
+      _cameraController = null;
+
       _cameraController = CameraController(
         selectedCamera,
         ResolutionPreset.medium,
@@ -175,18 +193,38 @@ class DetectionProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> startCamera() async {
+  /// Returns true only if the preview + image stream are actually running.
+  /// Callers must check this before marking the app as "connected".
+  Future<bool> startCamera() async {
+    // If startup init is still running (permission prompt, isolate spawn),
+    // wait for it instead of racing it.
+    final pendingInit = _initFuture;
+    if (pendingInit != null) await pendingInit;
+
     if (!_isCameraInitialized || _cameraController == null) {
-      print('⚠️ Cannot start camera - not initialized');
-      return;
+      print('⚠️ startCamera: camera not initialized, retrying init...');
+      await initializeServices();
     }
-    
-    if (_isCameraStarted) return;
-    
+
+    if (!_isCameraInitialized ||
+        _cameraController == null ||
+        !_cameraController!.value.isInitialized) {
+      print('❌ startCamera: camera unavailable (permission denied or init failed)');
+      return false;
+    }
+
+    if (_isCameraStarted) return true;
+
     try {
       // Refresh the communication isolate channel immediately before the stream runs
       await _homeModeService.initialize();
-      
+
+      // Defensive: a stale stream from an interrupted stop would make
+      // startImageStream throw "already streaming".
+      if (_cameraController!.value.isStreamingImages) {
+        await _cameraController!.stopImageStream();
+      }
+
       await _cameraController!.startImageStream((image) {
         if (_isDetecting) {
           _processFrameForDetection(image);
@@ -194,8 +232,12 @@ class DetectionProvider extends ChangeNotifier {
       });
       _isCameraStarted = true;
       notifyListeners();
-    } catch (e) {
-      print('❌ Failed to start camera stream: $e');
+      return true;
+    } catch (e, st) {
+      print('❌ Failed to start camera stream: $e\n$st');
+      _isCameraStarted = false;
+      notifyListeners();
+      return false;
     }
   }
 

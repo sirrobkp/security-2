@@ -665,7 +665,17 @@ class _SettingsTabState extends State<SettingsTab> {
               } else if (_videoSource == 'camera') {
                 // Stop RTSP stream & start phone camera
                 await detectionProvider.stopRtspStream();
-                await detectionProvider.startCamera();
+                final cameraOk = await detectionProvider.startCamera();
+                if (!mounted) return;
+                if (!cameraOk) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Camera failed to start. Check camera permission and try again.'),
+                      backgroundColor: Color(0xFFef4444),
+                    ),
+                  );
+                  return; // do NOT mark as connected
+                }
 
                 if (appState.isHomeMode) {
                   // Start detection pipeline
