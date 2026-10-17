@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import '../models/subscription_model.dart';
+import '../models/fire_review_request.dart';
 
 /// Lightweight view of a user + their subscription, for the Admin mini app.
 class AdminUserSummary {
@@ -61,6 +63,13 @@ class AdminProvider extends ChangeNotifier {
   String? _errorMessage;
   List<AdminUserSummary> _users = [];
   List<PaymentRequestModel> _pendingRequests = [];
+
+  // ---- Fire/smoke review requests (live) ----
+  List<FireReviewRequest> _fireReviews = [];
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _fireReviewSub;
+
+  List<FireReviewRequest> get fireReviews => _fireReviews;
+  int get fireReviewCount => _fireReviews.length;
 
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
@@ -152,6 +161,68 @@ class AdminProvider extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+  }
+
+  // ---- Fire/smoke review requests ------------------------------------------
+
+  /// Live-listens to pending fire reviews, so a new detection shows up on the
+  /// admin's screen without a manual refresh. Safe to call repeatedly.
+  void startFireReviewListener() {
+    if (_fireReviewSub != null) return;
+    _fireReviewSub = _firestore
+        .collection('fireReviews')
+        .where('status', isEqualTo: 'pending')
+        .snapshots()
+        .listen((snap) {
+      _fireReviews = snap.docs
+          .map((d) => FireReviewRequest.fromDoc(d.id, Map<String, dynamic>.from(d.data())))
+          .toList()
+        ..sort((a, b) => b.requestedAt.compareTo(a.requestedAt));
+      notifyListeners();
+    }, onError: (e) {
+      _errorMessage = e.toString();
+      notifyListeners();
+    });
+  }
+
+  void stopFireReviewListener() {
+    _fireReviewSub?.cancel();
+    _fireReviewSub = null;
+  }
+
+  /// Best available label for a uid (from the loaded users list).
+  String displayNameForUser(String uid) {
+    for (final u in _users) {
+      if (u.uid == uid) return u.email;
+    }
+    return uid.length > 8 ? 'User ${uid.substring(0, 8)}…' : uid;
+  }
+
+  /// Confirms the fire: the monitoring phone is watching this document and
+  /// sounds the alarm / sends its alerts as soon as it sees 'approved'.
+  Future<bool> approveFireReview(FireReviewRequest request) => _resolveFireReview(request, 'approved');
+
+  /// Marks it a false alarm — no alert is triggered.
+  Future<bool> rejectFireReview(FireReviewRequest request) => _resolveFireReview(request, 'rejected');
+
+  Future<bool> _resolveFireReview(FireReviewRequest request, String status) async {
+    try {
+      await _firestore.collection('fireReviews').doc(request.id).set({
+        'status': status,
+        'resolvedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      return true;
+    } catch (e) {
+      _errorMessage = e.toString();
+      notifyListeners();
+      return false;
+    }
+  }
+
+  @override
+  void dispose() {
+    stopFireReviewListener();
+    super.dispose();
   }
 
   // ---- Pending bank-transfer requests -------------------------------------

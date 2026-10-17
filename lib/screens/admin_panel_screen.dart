@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../providers/admin_provider.dart';
 import '../models/subscription_model.dart';
+import '../models/fire_review_request.dart';
 
 /// A standalone mini app for admins to remotely activate/deactivate any
 /// user's subscription, and to approve/reject pending bank-transfer
@@ -19,22 +20,25 @@ class AdminPanelScreen extends StatefulWidget {
 class _AdminPanelScreenState extends State<AdminPanelScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
+  late final AdminProvider _admin;
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
+    _admin = Provider.of<AdminProvider>(context, listen: false);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final admin = Provider.of<AdminProvider>(context, listen: false);
-      admin.loadUsers();
-      admin.loadPendingRequests();
+      _admin.loadUsers();
+      _admin.loadPendingRequests();
+      _admin.startFireReviewListener(); // live fire/smoke reviews
     });
   }
 
   @override
   void dispose() {
+    _admin.stopFireReviewListener();
     _tabController.dispose();
     _searchController.dispose();
     super.dispose();
@@ -67,6 +71,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
                   children: [
                     _UsersTab(query: _query, onChanged: _refresh),
                     const _RequestsTab(),
+                    const _FireReviewsTab(),
                   ],
                 ),
               ),
@@ -165,6 +170,28 @@ class _AdminPanelScreenState extends State<AdminPanelScreen>
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text('${admin.pendingCount}',
+                            style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            Consumer<AdminProvider>(
+              builder: (context, admin, _) => Tab(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Text('Fire'),
+                    if (admin.fireReviewCount > 0) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFef4444),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text('${admin.fireReviewCount}',
                             style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
                       ),
                     ],
@@ -680,6 +707,156 @@ class _RequestCard extends StatelessWidget {
                         SnackBar(
                           content: Text(ok ? 'Approved and activated' : 'Failed to approve'),
                           backgroundColor: ok ? const Color(0xFF22c55e) : const Color(0xFFef4444),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    }
+                  },
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+// ---------------------------------------------------------------------------
+// Fire / smoke review tab
+// ---------------------------------------------------------------------------
+
+class _FireReviewsTab extends StatelessWidget {
+  const _FireReviewsTab();
+
+  @override
+  Widget build(BuildContext context) {
+    return Consumer<AdminProvider>(
+      builder: (context, admin, _) {
+        if (admin.fireReviews.isEmpty) {
+          return ListView(
+            padding: const EdgeInsets.only(top: 120),
+            children: [
+              Icon(LucideIcons.flame, size: 40, color: Colors.white.withOpacity(0.15)),
+              const SizedBox(height: 12),
+              Center(
+                child: Text('No fire/smoke detections waiting for review',
+                    style: TextStyle(color: Colors.white.withOpacity(0.4))),
+              ),
+            ],
+          );
+        }
+        return ListView.builder(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          itemCount: admin.fireReviews.length,
+          itemBuilder: (context, i) => _FireReviewCard(request: admin.fireReviews[i]),
+        );
+      },
+    );
+  }
+}
+
+class _FireReviewCard extends StatelessWidget {
+  final FireReviewRequest request;
+  const _FireReviewCard({required this.request});
+
+  String _ago(DateTime t) {
+    final d = DateTime.now().difference(t);
+    if (d.inSeconds < 60) return 'just now';
+    if (d.inMinutes < 60) return '${d.inMinutes} min ago';
+    return '${d.inHours} h ago';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final admin = Provider.of<AdminProvider>(context, listen: false);
+    const red = Color(0xFFef4444);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: red.withOpacity(0.06),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: red.withOpacity(0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: red.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(LucideIcons.flame, size: 16, color: red),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(admin.displayNameForUser(request.userId),
+                        style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600)),
+                    Text(
+                        '${request.label.toUpperCase()} suspected · ${request.confidence}% · ${_ago(request.requestedAt)}',
+                        style: TextStyle(color: Colors.white.withOpacity(0.55), fontSize: 11.5)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: request.imageBytes != null
+                ? Image.memory(
+                    request.imageBytes!,
+                    fit: BoxFit.cover,
+                    width: double.infinity,
+                    gaplessPlayback: true,
+                    cacheWidth: 900,
+                  )
+                : Container(
+                    height: 120,
+                    width: double.infinity,
+                    color: Colors.white.withOpacity(0.05),
+                    alignment: Alignment.center,
+                    child: Text('No snapshot available',
+                        style: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 12)),
+                  ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _ActionButton(
+                  label: 'False alarm',
+                  icon: LucideIcons.x,
+                  color: const Color(0xFF94a3b8),
+                  filled: false,
+                  onTap: () async {
+                    await admin.rejectFireReview(request);
+                  },
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _ActionButton(
+                  label: 'Confirm & sound alarm',
+                  icon: LucideIcons.bell,
+                  color: red,
+                  filled: true,
+                  onTap: () async {
+                    final ok = await admin.approveFireReview(request);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(ok ? 'Confirmed — alert sent to the device' : 'Failed to confirm'),
+                          backgroundColor: ok ? const Color(0xFF22c55e) : red,
                           behavior: SnackBarBehavior.floating,
                         ),
                       );

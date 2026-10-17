@@ -9,6 +9,7 @@ import '../services/location_service.dart';
 import '../services/home_mode_service.dart';
 import '../services/street_mode_service.dart';
 import '../services/alert_service.dart';
+import '../services/fire_review_service.dart';
 import '../services/audio_recorder_service.dart';
 import '../models/alert.dart';
 import '../providers/app_state.dart';
@@ -57,6 +58,39 @@ class DetectionProvider extends ChangeNotifier {
   int get gracePeriodSecondsRemaining => _homeModeService.gracePeriodSecondsRemaining;
 
   // CRITICAL FIX: Enforce sequential pipeline setup to avoid race conditions with native permissions
+  // ── Fire approval flow ────────────────────────────────────────────────
+  // A fire/smoke detection does NOT alarm by itself. It is sent to the admin
+  // (with a snapshot); only when the admin approves does the alert fire here.
+  final FireReviewService _fireReviewService = FireReviewService();
+  String? _userId;
+  String? _pendingFireReviewId;
+  Uint8List? _pendingFireSnapshot;
+  int _pendingFireConfidence = 0;
+  StreamSubscription<String>? _fireReviewSub;
+  Timer? _fireReviewTimeout;
+  bool _fireReviewStarting = false;
+  DateTime _lastFireReviewAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// How long to wait for the admin before giving up on a request.
+  static const Duration _fireReviewTimeoutDuration = Duration(minutes: 10);
+
+  /// Minimum gap between requests (also applied after the admin answers), so a
+  /// rejected false positive isn't immediately re-sent over and over.
+  static const Duration _fireReviewCooldown = Duration(minutes: 2);
+
+  /// What to do if the admin never answers. false = the request just expires
+  /// and NO alarm sounds. Set true to sound the alarm anyway on timeout.
+  static const bool _alertOnFireReviewTimeout = false;
+
+  /// true  = a fire detection is sent to the admin and only alarms once approved.
+  /// false = the previous behaviour: a fire detection alarms immediately.
+  /// Smoke is ignored in both modes.
+  static const bool _requireFireApproval = true;
+
+  bool get hasPendingFireReview => _pendingFireReviewId != null;
+
+  void setCurrentUserId(String? uid) => _userId = uid;
+
   Future<void>? _initFuture;
 
   /// Safe to call from anywhere: concurrent callers share one run, and a
@@ -252,6 +286,7 @@ class DetectionProvider extends ChangeNotifier {
     _isDetecting = false;
     _isCameraStarted = false;
     cancelGracePeriod();
+    _cancelPendingFireReview();
     notifyListeners();
 
     final controller = _cameraController;
@@ -311,6 +346,7 @@ class DetectionProvider extends ChangeNotifier {
     _isRtspStarted = false;
     _isDetecting = false;
     cancelGracePeriod();
+    _cancelPendingFireReview();
     await _homeModeService.terminateIsolate();
     _homeModeService.reset();
     notifyListeners();
@@ -550,15 +586,148 @@ class DetectionProvider extends ChangeNotifier {
       return;
     }
 
-    // Person detection only (fire/smoke is disabled for now).
     for (final detection in detections) {
       final label = detection['label'].toString().toLowerCase();
-      if (!label.contains('person')) continue;
+      final confidence = ((detection['confidence'] as double) * 100).round();
 
-      final confidence = (detection['confidence'] as double) * 100;
-      print('🚶 Person detected! Confidence: ${confidence.round()}%');
-      _triggerAlert(type: 'intrusion', confidence: confidence.round());
+      if (label.contains('person')) {
+        print('🚶 Person detected! Confidence: $confidence%');
+        _triggerAlert(type: 'intrusion', confidence: confidence);
+      } else if (label.contains('fire')) {
+        // Fire only — smoke is ignored (the fire model's smoke class is not even evaluated).
+        if (_appState?.detectionSettings['fire'] ?? true) {
+          if (_requireFireApproval) {
+            print('🔥 $label suspected ($confidence%) — requesting admin approval');
+            _requestFireApproval(label, confidence);
+          } else {
+            print('🔥 Fire detected! Confidence: $confidence%');
+            _triggerAlert(type: 'fire', confidence: confidence);
+          }
+        } else {
+          print('⏭️ Fire detection disabled - ignoring');
+        }
+      }
     }
+  }
+
+  // ── Fire approval flow ────────────────────────────────────────────────
+
+  Future<void> _requestFireApproval(String label, int confidence) async {
+    if (_pendingFireReviewId != null || _fireReviewStarting) return; // one at a time
+    final now = DateTime.now();
+    if (now.difference(_lastFireReviewAt) < _fireReviewCooldown) return;
+
+    final uid = _userId;
+    if (uid == null) {
+      print('❌ Fire review: no signed-in user id set — cannot send request');
+      return;
+    }
+
+    _fireReviewStarting = true;
+    _lastFireReviewAt = now;
+    try {
+      final snapshot = await _captureSnapshot();
+      if (!_isDetecting) return; // disconnected while we were taking the photo
+
+      final handle = _fireReviewService.submit(
+        userId: uid,
+        label: label,
+        confidence: confidence,
+        image: snapshot,
+      );
+      _pendingFireReviewId = handle.id;
+      _pendingFireSnapshot = snapshot;
+      _pendingFireConfidence = confidence;
+
+      // Don't block on the server ack (offline-safe) — just react to failure.
+      handle.written.catchError((Object e) {
+        print('❌ Fire review request failed to send: $e');
+        if (_pendingFireReviewId == handle.id) _clearFireReview();
+      });
+
+      _fireReviewSub = _fireReviewService.watchStatus(handle.id).listen(
+        _onFireReviewStatus,
+        onError: (Object e) => print('⚠️ Fire review listener error: $e'),
+      );
+      _fireReviewTimeout = Timer(_fireReviewTimeoutDuration, _onFireReviewTimeout);
+
+      print('🔥 Fire review ${handle.id} sent — waiting for admin approval');
+      notifyListeners();
+    } catch (e) {
+      print('❌ Fire review error: $e');
+    } finally {
+      _fireReviewStarting = false;
+    }
+  }
+
+  void _onFireReviewStatus(String status) {
+    final id = _pendingFireReviewId;
+    if (id == null) return;
+
+    if (status == 'approved') {
+      final snapshot = _pendingFireSnapshot;
+      final confidence = _pendingFireConfidence;
+      _clearFireReview(startCooldown: true);
+      print('🔥🔥🔥 Admin CONFIRMED the fire — triggering alert');
+      _triggerAlert(type: 'fire', confidence: confidence, snapshot: snapshot);
+      _fireReviewService.markAlerted(id);
+    } else if (status == 'rejected') {
+      _clearFireReview(startCooldown: true);
+      print('✅ Admin marked the fire detection as a false alarm — no alert');
+    }
+    // 'pending' (and anything else): keep waiting.
+  }
+
+  void _onFireReviewTimeout() {
+    final id = _pendingFireReviewId;
+    if (id == null) return;
+    final snapshot = _pendingFireSnapshot;
+    final confidence = _pendingFireConfidence;
+
+    print('⏱️ No admin answer for fire review $id within '
+        '${_fireReviewTimeoutDuration.inMinutes} min');
+    _fireReviewService.setStatus(id, 'expired');
+    _clearFireReview(startCooldown: true);
+
+    if (_alertOnFireReviewTimeout) {
+      _triggerAlert(type: 'fire', confidence: confidence, snapshot: snapshot);
+    }
+  }
+
+  /// Called when detection stops: withdraw a still-waiting request.
+  void _cancelPendingFireReview() {
+    final id = _pendingFireReviewId;
+    if (id == null) return;
+    _fireReviewService.setStatus(id, 'cancelled');
+    _clearFireReview();
+  }
+
+  void _clearFireReview({bool startCooldown = false}) {
+    _fireReviewSub?.cancel();
+    _fireReviewSub = null;
+    _fireReviewTimeout?.cancel();
+    _fireReviewTimeout = null;
+    _pendingFireReviewId = null;
+    _pendingFireSnapshot = null;
+    _pendingFireConfidence = 0;
+    if (startCooldown) _lastFireReviewAt = DateTime.now();
+    notifyListeners();
+  }
+
+  Future<Uint8List?> _captureSnapshot() async {
+    if (_cameraController != null &&
+        _cameraController!.value.isInitialized &&
+        _isCameraStarted) {
+      try {
+        final image = await _cameraController!
+            .takePicture()
+            .timeout(const Duration(seconds: 4));
+        return await image.readAsBytes();
+      } catch (e) {
+        print('❌ Failed to capture snapshot: $e');
+      }
+    }
+    return null;
   }
 
   void _triggerSoundAlert(String soundType, [File? audioFile]) {
@@ -601,6 +770,7 @@ class DetectionProvider extends ChangeNotifier {
   Future<void> _triggerAlert({
     required String type,
     required int confidence,
+    Uint8List? snapshot,
     File? audioFile,
     Position? location,
     String? address,
@@ -624,19 +794,9 @@ class DetectionProvider extends ChangeNotifier {
         ? true
         : (isCameraDetection && _appState!.securitySettings.twilioEnabled);
     
-    Uint8List? snapshot;
-    if (_cameraController != null && _cameraController!.value.isInitialized && _isCameraStarted) {
-      try {
-        final image = await _cameraController!
-            .takePicture()
-            .timeout(const Duration(seconds: 4));
-        final bytes = await image.readAsBytes();
-        snapshot = bytes;
-        print('📸 Snapshot captured for $type alert');
-      } catch (e) {
-        print('❌ Failed to capture snapshot: $e');
-      }
-    }
+    // Use the snapshot we were handed (e.g. the one the admin approved);
+    // otherwise take a fresh one.
+    snapshot ??= await _captureSnapshot();
     
     print('📤 Sending alert to AlertService...');
     
@@ -671,6 +831,8 @@ class DetectionProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _fireReviewSub?.cancel();
+    _fireReviewTimeout?.cancel();
     _sosTimer?.cancel();
     stopCamera();
     stopRtspStream();

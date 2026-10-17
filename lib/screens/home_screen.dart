@@ -28,6 +28,7 @@ class _HomeScreenState extends State<HomeScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final detectionProvider = context.read<DetectionProvider>();
       final appState = context.read<AppState>();
+      final authProvider = context.read<AuthProvider>();
       
       // initializeServices() already does everything needed, in order:
       // camera permission -> initCamera() -> model isolate -> callbacks.
@@ -37,6 +38,8 @@ class _HomeScreenState extends State<HomeScreen> {
       // the preview and reset isCameraStarted if Start Camera was tapped meanwhile.
       await detectionProvider.initializeServices();
       detectionProvider.setAppState(appState);
+      // Needed to tag fire-approval requests with the owner of this device.
+      detectionProvider.setCurrentUserId(authProvider.currentUser?.uid);
     });
   }
 

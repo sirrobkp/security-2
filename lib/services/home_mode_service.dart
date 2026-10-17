@@ -48,16 +48,18 @@ const int _kNumAnchors = 8400;
 const int _kPersonNumClasses = 80; // COCO
 const int _kPersonClassIndex = 0; // COCO class 0 = person
 
-// Fire/smoke detection is switched OFF for now (too many false positives).
-// While false: the fire model is never loaded, never run, and any fire
-// result is ignored. Flip to true to bring it back.
-const bool _kFireDetectionEnabled = false;
+// Fire/smoke detection runs, but a fire result is NOT an alert by itself:
+// DetectionProvider sends it to the admin for approval first (see
+// _requestFireApproval). Set to false to stop loading/running the fire model.
+const bool _kFireDetectionEnabled = true;
 
 const int _kFireNumClasses = 2;
 // Confirmed from the actual export log for this checkpoint — not read from
 // the .tflite file itself (class names aren't stored in the tensors), so
 // re-verify this mapping if you ever retrain/re-export the fire model.
 const Map<int, String> _kFireClassNames = {0: 'smoke', 1: 'fire'};
+// Only this class is ever evaluated/reported; 'smoke' (0) is deliberately ignored.
+const int _kFireClassIndex = 1;
 
 class _IsolateInit {
   final SendPort mainSendPort;
@@ -849,7 +851,7 @@ class _MotionDetectorWorker {
               input,
               lb,
               numClasses: _kFireNumClasses,
-              classIndices: const [0, 1],
+              classIndices: const [_kFireClassIndex], // fire only — smoke (class 0) is ignored
               classNames: _kFireClassNames,
               confidenceThreshold: fireConfidenceThreshold,
             );
