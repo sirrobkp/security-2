@@ -615,15 +615,6 @@ class _MotionDetectorWorker {
   // motion. Mutable via 'set_model_interval'.
   int _minModelIntervalMs = 400;
 
-  // Coarse grid used to tell "a localized, person-shaped disturbance" apart
-  // from "the whole frame changed at once" (residual AE flicker, headlights
-  // sweeping, a cloud passing). Real far-field people occupy a modest
-  // fraction of the frame's cells, not most of them.
-  static const int _gridCols = 8;
-  static const int _gridRows = 6;
-  static const double _blockActiveFraction = 0.08;
-  static const double _maxLocalizedSpread = 0.75;
-
   _MotionDetectorWorker(Uint8List personBytes, Uint8List fireBytes, SendPort mainSendPort) {
     _personInterpreter = _loadInterpreter(personBytes, 'person', mainSendPort);
     _fireInterpreter = _loadInterpreter(fireBytes, 'fire', mainSendPort);
@@ -702,13 +693,9 @@ class _MotionDetectorWorker {
       int significantChangedPixels = 0;
       int totalSamples = 0;
 
-      final blockChanged = List<int>.filled(_gridCols * _gridRows, 0);
-      final blockTotal = List<int>.filled(_gridCols * _gridRows, 0);
-
       const int colStep = 4;
       for (int row = 0; row < height; row++) {
         final rowBase = row * yRowStride;
-        final gridRow = ((row * _gridRows) ~/ height).clamp(0, _gridRows - 1);
         for (int col = 0; col < width; col += colStep) {
           final idx = rowBase + col * yPixelStride;
           if (idx >= currentYPlane.length || idx >= _previousYPlane!.length) continue;
@@ -716,13 +703,8 @@ class _MotionDetectorWorker {
           final diff = (currentYPlane[idx] - _previousYPlane![idx]).abs();
           totalSamples++;
 
-          final gridCol = ((col * _gridCols) ~/ width).clamp(0, _gridCols - 1);
-          final blockIdx = gridRow * _gridCols + gridCol;
-          blockTotal[blockIdx]++;
-
           if (diff > 12) {
             changedPixels++;
-            blockChanged[blockIdx]++;
             if (diff > 35) {
               significantChangedPixels++;
             }
@@ -739,29 +721,15 @@ class _MotionDetectorWorker {
         normalizedPercentage = rawPercentage * 4.0;
       }
 
+      // Simple gate: any motion above the threshold runs person + fire detection.
       final hasMotion = normalizedPercentage > motionThreshold;
       final isSignificantMotion = significantPercentage > 0.15;
+      final gateOpen = hasMotion;
 
-      int activeBlocks = 0;
-      for (int b = 0; b < blockTotal.length; b++) {
-        if (blockTotal[b] == 0) continue;
-        final fraction = blockChanged[b] / blockTotal[b];
-        if (fraction > _blockActiveFraction) activeBlocks++;
-      }
-      final spreadRatio = activeBlocks / (_gridCols * _gridRows);
-      final looksLocalized = spreadRatio <= _maxLocalizedSpread;
-
-      final gateOpen =
-          hasMotion && isSignificantMotion && normalizedPercentage > 1.2 && looksLocalized;
-
-      if (!hasMotion || rawPercentage < 2.0) {
-        _previousYPlane = Uint8List.fromList(currentYPlane);
-      }
-
-      if (hasMotion && !looksLocalized) {
-        print('👻 Frame-wide change (spread ${(spreadRatio * 100).toStringAsFixed(0)}% of '
-            'grid) — treating as lighting/exposure shift, not a person. Skipping models.');
-      }
+      // Always compare against the previous frame. (The old logic froze the
+      // baseline while "motion" was active, so after the phone moved or the
+      // exposure shifted it stayed stuck at ~90% "motion" forever.)
+      _previousYPlane = Uint8List.fromList(currentYPlane);
 
       // ── Stage 2: shared preprocessing + both models, only if gate open ─
       bool modelsRan = false;
