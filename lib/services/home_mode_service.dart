@@ -48,6 +48,11 @@ const int _kNumAnchors = 8400;
 const int _kPersonNumClasses = 80; // COCO
 const int _kPersonClassIndex = 0; // COCO class 0 = person
 
+// Fire/smoke detection is switched OFF for now (too many false positives).
+// While false: the fire model is never loaded, never run, and any fire
+// result is ignored. Flip to true to bring it back.
+const bool _kFireDetectionEnabled = false;
+
 const int _kFireNumClasses = 2;
 // Confirmed from the actual export log for this checkpoint — not read from
 // the .tflite file itself (class names aren't stored in the tensors), so
@@ -77,6 +82,10 @@ void _isolateEntryPoint(_IsolateInit init) {
       final result = worker.processFrame(message);
       if (result != null) {
         init.mainSendPort.send(result);
+      } else if (message['type'] == 'detect_motion') {
+        // No result for this frame (e.g. baseline just reset) — still ack it,
+        // otherwise the main side would think the worker is busy forever.
+        init.mainSendPort.send({'type': 'frame_done'});
       }
     }
   });
@@ -88,7 +97,7 @@ class HomeModeService {
   double _motionThreshold = 8.0;
 
   bool _motionDetectionEnabled = true;
-  bool _fireDetectionEnabled = true; // now actually wired to the fire model, not a stub
+  bool _fireDetectionEnabled = _kFireDetectionEnabled;
 
   // Confidence each model needs to clear before its detection is trusted
   // enough to fire an alert. Independent per model — fire/smoke false
@@ -112,6 +121,23 @@ class HomeModeService {
 
   int _frameCounter = 0;
   static const int PROCESS_EVERY_N_FRAMES = 3; // Evaluate slightly more frequently
+
+  // Back-pressure: at most ONE frame is ever in flight to the worker isolate.
+  // Without this, frames (each ~1.4 MB of copied planes) were produced faster
+  // than the models could consume them, so the isolate's queue and memory grew
+  // without bound -> UI jank, GC storms, and "stale" alerts after disconnect.
+  bool _frameInFlight = false;
+  DateTime _frameSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+  static const int _maxFrameInFlightMs = 2500; // safety valve if a reply is ever lost
+
+  bool _isolateBusy() {
+    if (!_frameInFlight) return false;
+    if (DateTime.now().difference(_frameSentAt).inMilliseconds > _maxFrameInFlightMs) {
+      _frameInFlight = false;
+      return false;
+    }
+    return true;
+  }
 
   // One alert per INCIDENT (not one per frame or per few seconds).
   //  - Person: alerts once, then stays quiet while the person is still around.
@@ -169,7 +195,9 @@ class HomeModeService {
     print('✅ Home Mode Service spawning clean background Isolate channel...');
 
     final personBytes = await _loadModelAsset(personModelAssetPath, 'person');
-    final fireBytes = await _loadModelAsset(fireModelAssetPath, 'fire');
+    final fireBytes = _kFireDetectionEnabled
+        ? await _loadModelAsset(fireModelAssetPath, 'fire')
+        : Uint8List(0);
 
     await _startIsolate(personBytes, fireBytes);
   }
@@ -265,6 +293,7 @@ class HomeModeService {
   }
 
   Future<void> _startIsolate(Uint8List personBytes, Uint8List fireBytes) async {
+    _frameInFlight = false;
     try {
       _receivePort = ReceivePort();
 
@@ -304,6 +333,7 @@ class HomeModeService {
     }
 
     if (_isIsolateReady && _isolateSendPort != null) {
+      if (_isolateBusy()) return _isMotionDetected; // drop this frame BEFORE copying it
       final deepCopyYBytes = Uint8List.fromList(cameraImage.planes[0].bytes);
 
       final isYuv420 = cameraImage.format.group == ImageFormatGroup.yuv420 &&
@@ -335,6 +365,8 @@ class HomeModeService {
         message['bgraRowStride'] = cameraImage.planes[0].bytesPerRow;
       }
 
+      _frameInFlight = true;
+      _frameSentAt = DateTime.now();
       _isolateSendPort!.send(message);
     }
     return _isMotionDetected;
@@ -359,6 +391,9 @@ class HomeModeService {
     }
 
     if (_isIsolateReady && _isolateSendPort != null) {
+      if (_isolateBusy()) return _isMotionDetected;
+      _frameInFlight = true;
+      _frameSentAt = DateTime.now();
       _isolateSendPort!.send({
         'type': 'detect_motion',
         'yBytes': frameBytes,
@@ -377,6 +412,11 @@ class HomeModeService {
 
   void _handleIsolateResult(Map result) {
     final type = result['type'] as String?;
+
+    // The worker finished (or skipped) the frame — it can take the next one.
+    if (type == 'motion_result' || type == 'frame_done') {
+      _frameInFlight = false;
+    }
 
     if (type == 'yolo_status') {
       final modelName = result['model'] as String? ?? 'person';
@@ -479,7 +519,8 @@ class HomeModeService {
     }
 
     // ── Fire/smoke branch (independent of the person branch) ──────────
-    if (fireDetections.isNotEmpty &&
+    if (_kFireDetectionEnabled &&
+        fireDetections.isNotEmpty &&
         now.difference(_lastFireAlertTime).inSeconds >= FIRE_REALERT_SECONDS) {
       print('🔥🔥🔥 FIRE/SMOKE CONFIRMED: '
           '${fireDetections.map((d) => '${d['label']} (${(d['confidence'] as double).toStringAsFixed(2)})').join(', ')} 🔥🔥🔥');
@@ -508,7 +549,8 @@ class HomeModeService {
   /// Now actually wired to the fire model — when false, the fire model is
   /// skipped entirely on gate-open (real CPU/battery saving), not just a
   /// display toggle.
-  void setFireDetectionEnabled(bool enabled) => _fireDetectionEnabled = enabled;
+  void setFireDetectionEnabled(bool enabled) =>
+      _fireDetectionEnabled = enabled && _kFireDetectionEnabled;
 
   void setMotionThreshold(double threshold) {
     _motionThreshold = threshold;
@@ -560,6 +602,7 @@ class HomeModeService {
   void reset() {
     cancelGracePeriod();
     _isMotionDetected = false;
+    _frameInFlight = false;
     _personAlertTriggered = false;
     _lastPersonAlertTime = DateTime.fromMillisecondsSinceEpoch(0);
     _lastPersonSeenTime = DateTime.fromMillisecondsSinceEpoch(0);
@@ -615,7 +658,9 @@ class _MotionDetectorWorker {
   _MotionDetectorWorker(Uint8List personBytes, Uint8List fireBytes, SendPort mainSendPort) {
     print('🔧 [Worker] build: simple-gate v2 (motion => run person+fire)');
     _personInterpreter = _loadInterpreter(personBytes, 'person', mainSendPort);
-    _fireInterpreter = _loadInterpreter(fireBytes, 'fire', mainSendPort);
+    _fireInterpreter = _kFireDetectionEnabled
+        ? _loadInterpreter(fireBytes, 'fire', mainSendPort)
+        : null;
   }
 
   Interpreter? _loadInterpreter(Uint8List bytes, String label, SendPort mainSendPort) {

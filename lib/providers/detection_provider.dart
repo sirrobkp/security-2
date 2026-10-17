@@ -202,8 +202,12 @@ class DetectionProvider extends ChangeNotifier {
     if (pendingInit != null) await pendingInit;
 
     if (!_isCameraInitialized || _cameraController == null) {
-      print('⚠️ startCamera: camera not initialized, retrying init...');
-      await initializeServices();
+      print('⚠️ startCamera: camera not initialized, (re)creating controller...');
+      await initCamera();
+      if (!_isCameraInitialized) {
+        // First-run / permission path: full init (asks for permission if needed).
+        await initializeServices();
+      }
     }
 
     if (!_isCameraInitialized ||
@@ -242,24 +246,51 @@ class DetectionProvider extends ChangeNotifier {
   }
 
   Future<void> stopCamera() async {
-    if (!_isCameraStarted) return;
-    
-    try {
-      await _cameraController?.stopImageStream();
-      _isCameraStarted = false;
-      _isDetecting = false;
-      
-      // Cancel active grace period timer if active
-      cancelGracePeriod();
+    // Flip state FIRST so the UI and the frame handler stop immediately, even
+    // if a native call below hangs or throws. (Previously any exception from
+    // stopImageStream() skipped these lines, leaving the app "running".)
+    _isDetecting = false;
+    _isCameraStarted = false;
+    cancelGracePeriod();
+    notifyListeners();
 
-      // Cleanly dismantle isolate
-      await _homeModeService.terminateIsolate();
-      _homeModeService.reset();
-      
-      notifyListeners();
+    final controller = _cameraController;
+
+    try {
+      if (controller != null &&
+          controller.value.isInitialized &&
+          controller.value.isStreamingImages) {
+        await controller.stopImageStream().timeout(const Duration(seconds: 3));
+      }
     } catch (e) {
-      print('❌ Failed to stop camera stream: $e');
+      print('⚠️ stopImageStream: $e');
     }
+
+    try {
+      await _homeModeService.terminateIsolate();
+    } catch (e) {
+      print('⚠️ terminateIsolate: $e');
+    }
+    _homeModeService.reset();
+
+    // Release the camera hardware too (camera indicator off, battery saved).
+    // startCamera() re-creates the controller on the next start.
+    if (controller != null) {
+      _cameraController = null;
+      _isCameraInitialized = false;
+      notifyListeners(); // unmounts CameraPreview before we dispose its controller
+      try {
+        await WidgetsBinding.instance.endOfFrame
+            .timeout(const Duration(milliseconds: 500));
+      } catch (_) {}
+      try {
+        await controller.dispose();
+      } catch (e) {
+        print('⚠️ camera dispose: $e');
+      }
+    }
+
+    notifyListeners();
   }
 
   /// Start RTSP streaming mode with background isolate initialization
@@ -508,28 +539,25 @@ class DetectionProvider extends ChangeNotifier {
   }
 
   void _handleThreatDetections(List<Map<String, dynamic>> detections) {
-    print('🔍🔍🔍 _handleThreatDetections called! 🔍🔍🔍');
-    
+    // Results can still arrive from the isolate right after Disconnect.
+    if (!_isDetecting) {
+      print('⏭️ Detection stopped - ignoring late result');
+      return;
+    }
+
     if (!(_appState?.detectionSettings['motion'] ?? true)) {
       print('⏭️ Motion detection disabled - ignoring detection');
       return;
     }
-    
+
+    // Person detection only (fire/smoke is disabled for now).
     for (final detection in detections) {
       final label = detection['label'].toString().toLowerCase();
+      if (!label.contains('person')) continue;
+
       final confidence = (detection['confidence'] as double) * 100;
-      
-      if (label.contains('person')) {
-        print('🚶 Person detected by motion! Confidence: ${confidence.round()}%');
-        _triggerAlert(type: 'intrusion', confidence: confidence.round());
-      } else if (label.contains('fire') || label.contains('smoke')) {
-        if (_appState?.detectionSettings['fire'] ?? true) {
-          print('🔥 Fire detected! Confidence: ${confidence.round()}%');
-          _triggerAlert(type: 'fire', confidence: confidence.round());
-        } else {
-          print('⏭️ Fire detection disabled - ignoring');
-        }
-      }
+      print('🚶 Person detected! Confidence: ${confidence.round()}%');
+      _triggerAlert(type: 'intrusion', confidence: confidence.round());
     }
   }
 
@@ -599,7 +627,9 @@ class DetectionProvider extends ChangeNotifier {
     Uint8List? snapshot;
     if (_cameraController != null && _cameraController!.value.isInitialized && _isCameraStarted) {
       try {
-        final image = await _cameraController!.takePicture();
+        final image = await _cameraController!
+            .takePicture()
+            .timeout(const Duration(seconds: 4));
         final bytes = await image.readAsBytes();
         snapshot = bytes;
         print('📸 Snapshot captured for $type alert');
