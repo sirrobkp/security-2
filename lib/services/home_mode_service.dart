@@ -113,13 +113,19 @@ class HomeModeService {
   int _frameCounter = 0;
   static const int PROCESS_EVERY_N_FRAMES = 3; // Evaluate slightly more frequently
 
-  // Independent alert/cooldown state per category — a recent alert of one
-  // kind must never suppress or delay the other.
-  bool _personAlertTriggered = false;
-  DateTime _lastPersonAlertTime = DateTime.now().subtract(const Duration(seconds: 10));
-  bool _fireAlertTriggered = false;
-  DateTime _lastFireAlertTime = DateTime.now().subtract(const Duration(seconds: 10));
-  static const int ALERT_COOLDOWN_SECONDS = 5;
+  // One alert per INCIDENT (not one per frame or per few seconds).
+  //  - Person: alerts once, then stays quiet while the person is still around.
+  //    The incident ends only after PERSON_CLEAR_SECONDS with no confirmed
+  //    person; if they linger, re-alert at most every PERSON_REALERT_SECONDS.
+  //  - Fire/smoke: repeats at most every FIRE_REALERT_SECONDS while detected.
+  // Person and fire state are independent — neither suppresses the other.
+  bool _personAlertTriggered = false; // true while an incident is open
+  DateTime _lastPersonAlertTime = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastPersonSeenTime = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastFireAlertTime = DateTime.fromMillisecondsSinceEpoch(0);
+  static const int PERSON_CLEAR_SECONDS = 30;
+  static const int PERSON_REALERT_SECONDS = 60;
+  static const int FIRE_REALERT_SECONDS = 30;
 
   SendPort? _isolateSendPort;
   ReceivePort? _receivePort;
@@ -437,13 +443,17 @@ class HomeModeService {
           '$isSignificantMotion | Gate(person-shaped): $isPersonMotion$modelSummary');
     }
 
-    // ── Person branch (independent cooldown) ──────────────────────────
+    final now = DateTime.now();
+
+    // ── Person branch: one alert per incident ─────────────────────────
     final personShouldAlert = personConfirmed ||
         (fallbackToMotionOnlyIfYoloUnavailable && !_isPersonModelReady && isPersonMotion);
 
-    if (personShouldAlert && !_personAlertTriggered) {
-      final now = DateTime.now();
-      if (now.difference(_lastPersonAlertTime).inSeconds >= ALERT_COOLDOWN_SECONDS) {
+    if (personShouldAlert) {
+      _lastPersonSeenTime = now;
+      final sinceLastAlert = now.difference(_lastPersonAlertTime).inSeconds;
+
+      if (!_personAlertTriggered || sinceLastAlert >= PERSON_REALERT_SECONDS) {
         if (personConfirmed) {
           print('🚨🚨🚨 PERSON CONFIRMED (confidence ${personConfidence.toStringAsFixed(2)})! 🚨🚨🚨');
         } else {
@@ -461,40 +471,29 @@ class HomeModeService {
             'category': 'intrusion',
           }
         ]);
-
-        Future.delayed(const Duration(seconds: ALERT_COOLDOWN_SECONDS), () {
-          _personAlertTriggered = false;
-          if (_isIsolateReady && _isolateSendPort != null) {
-            _isolateSendPort!.send({'type': 'reset_baseline'});
-          }
-        });
       }
+    } else if (_personAlertTriggered &&
+        now.difference(_lastPersonSeenTime).inSeconds >= PERSON_CLEAR_SECONDS) {
+      _personAlertTriggered = false; // incident over; next detection alerts immediately
+      print('✅ No person for ${PERSON_CLEAR_SECONDS}s — person alert re-armed.');
     }
 
-    // ── Fire/smoke branch (independent cooldown — never gated by the
-    // person branch's state, and vice versa) ──────────────────────────
-    if (fireDetections.isNotEmpty && !_fireAlertTriggered) {
-      final now = DateTime.now();
-      if (now.difference(_lastFireAlertTime).inSeconds >= ALERT_COOLDOWN_SECONDS) {
-        print('🔥🔥🔥 FIRE/SMOKE CONFIRMED: '
-            '${fireDetections.map((d) => '${d['label']} (${(d['confidence'] as double).toStringAsFixed(2)})').join(', ')} 🔥🔥🔥');
-        _lastFireAlertTime = now;
-        _fireAlertTriggered = true;
+    // ── Fire/smoke branch (independent of the person branch) ──────────
+    if (fireDetections.isNotEmpty &&
+        now.difference(_lastFireAlertTime).inSeconds >= FIRE_REALERT_SECONDS) {
+      print('🔥🔥🔥 FIRE/SMOKE CONFIRMED: '
+          '${fireDetections.map((d) => '${d['label']} (${(d['confidence'] as double).toStringAsFixed(2)})').join(', ')} 🔥🔥🔥');
+      _lastFireAlertTime = now;
 
-        onObjectsDetected?.call(
-          fireDetections
-              .map((d) => {
-                    ...d,
-                    'confirmedByModel': true,
-                    'category': 'fire',
-                  })
-              .toList(),
-        );
-
-        Future.delayed(const Duration(seconds: ALERT_COOLDOWN_SECONDS), () {
-          _fireAlertTriggered = false;
-        });
-      }
+      onObjectsDetected?.call(
+        fireDetections
+            .map((d) => {
+                  ...d,
+                  'confirmedByModel': true,
+                  'category': 'fire',
+                })
+            .toList(),
+      );
     }
 
     if (_isMotionDetected != hasMotion) {
@@ -502,10 +501,6 @@ class HomeModeService {
       onMotionDetected?.call(_isMotionDetected);
     }
 
-    if (!hasMotion) {
-      _personAlertTriggered = false;
-      _fireAlertTriggered = false;
-    }
   }
 
   void setMotionDetectionEnabled(bool enabled) => _motionDetectionEnabled = enabled;
@@ -566,7 +561,9 @@ class HomeModeService {
     cancelGracePeriod();
     _isMotionDetected = false;
     _personAlertTriggered = false;
-    _fireAlertTriggered = false;
+    _lastPersonAlertTime = DateTime.fromMillisecondsSinceEpoch(0);
+    _lastPersonSeenTime = DateTime.fromMillisecondsSinceEpoch(0);
+    _lastFireAlertTime = DateTime.fromMillisecondsSinceEpoch(0);
     _frameCounter = 0;
   }
 
@@ -616,6 +613,7 @@ class _MotionDetectorWorker {
   int _minModelIntervalMs = 400;
 
   _MotionDetectorWorker(Uint8List personBytes, Uint8List fireBytes, SendPort mainSendPort) {
+    print('🔧 [Worker] build: simple-gate v2 (motion => run person+fire)');
     _personInterpreter = _loadInterpreter(personBytes, 'person', mainSendPort);
     _fireInterpreter = _loadInterpreter(fireBytes, 'fire', mainSendPort);
   }
@@ -640,6 +638,16 @@ class _MotionDetectorWorker {
         bytes,
         options: InterpreterOptions()..threads = 1,
       );
+      try {
+        interpreter.allocateTensors();
+        final inT = interpreter.getInputTensor(0);
+        final outT = interpreter.getOutputTensor(0);
+        print('🧠 [$label] input ${inT.shape} ${inT.type} | output ${outT.shape} ${outT.type} '
+            '| #inputs=${interpreter.getInputTensors().length} '
+            '#outputs=${interpreter.getOutputTensors().length}');
+      } catch (e) {
+        print('⚠️ [$label] tensor diagnostics failed: $e');
+      }
       mainSendPort.send({'type': 'yolo_status', 'model': label, 'ready': true});
       return interpreter;
     } catch (e) {
@@ -808,9 +816,10 @@ class _MotionDetectorWorker {
                     })
                 .toList();
           }
-        } catch (e) {
+        } catch (e, st) {
           // Inference failure on this one frame shouldn't take down the
-          // isolate — just treat this frame as unconfirmed and move on.
+          // isolate — log it, treat this frame as unconfirmed, move on.
+          print('❌ [Worker] frame processing failed: $e\n$st');
         }
       }
 
@@ -950,7 +959,15 @@ class _MotionDetectorWorker {
       output = _fireOutputBuffer!;
     }
 
-    interpreter.run(inputTensor, output);
+    try {
+      interpreter.run(inputTensor, output);
+    } catch (e) {
+      print('❌ [$modelKind] interpreter.run failed: $e');
+      try {
+        interpreter.allocateTensors(); // recover from a bad tensor state
+      } catch (_) {}
+      return const <_Detection>[];
+    }
 
     final channels = output[0] as List; // [totalChannels][8400]
     final results = <_Detection>[];
