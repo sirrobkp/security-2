@@ -48,9 +48,13 @@ const int _kNumAnchors = 8400;
 const int _kPersonNumClasses = 80; // COCO
 const int _kPersonClassIndex = 0; // COCO class 0 = person
 
-// Fire/smoke detection runs, but a fire result is NOT an alert by itself:
-// DetectionProvider sends it to the admin for approval first (see
-// _requestFireApproval). Set to false to stop loading/running the fire model.
+// Fire detection runs, but a single fire detection is NOT an alert by itself.
+// It is only a CANDIDATE: HomeModeService double-checks it (see the
+// _kFireVerify* constants below) and only emits a fire alert once follow-up
+// frames confirm it. (Admin approval in DetectionProvider is temporarily
+// bypassed via its _requireFireApproval flag, so this double check is what
+// stands between a detection and an alarm.)
+// Set to false to stop loading/running the fire model entirely.
 const bool _kFireDetectionEnabled = true;
 
 const int _kFireNumClasses = 2;
@@ -60,6 +64,35 @@ const int _kFireNumClasses = 2;
 const Map<int, String> _kFireClassNames = {0: 'smoke', 1: 'fire'};
 // Only this class is ever evaluated/reported; 'smoke' (0) is deliberately ignored.
 const int _kFireClassIndex = 1;
+
+// ── Fire double-check (replaces the admin approval step) ─────────────────
+// After a first fire detection (the "candidate"), the worker is forced to
+// re-run the fire model on FRESH frames — even if the motion gate is closed,
+// since a steady flame barely moves — and the candidate is only promoted to
+// an alert if ALL of these hold:
+//   1. PERSISTENCE: at least _kFireVerifyRequiredHits later frames detect fire
+//      again, within _kFireVerifyWindowSeconds, with no more than
+//      _kFireVerifyMaxMisses analyzed frames that fail to.
+//   2. SPATIAL CONSISTENCY: each re-detection sits near the candidate's
+//      position (center drift <= _kFireVerifyMaxCenterDrift of the frame).
+//      A one-frame glitch that jumps around the image won't pass.
+//   3. FLICKER: the detected region's brightness must actually change between
+//      frames. Real flames flicker; the classic false positives (red lamp,
+//      orange sunset glow, red clothing, a fire-colored object) are static.
+// These numbers are sensible starting points, NOT tuned against real footage
+// from your camera. The logs print the measured values ("🔎 [FireVerify]") so
+// you can tune them. If real fires get rejected in testing, set
+// _kFireRequireFlicker to false first (the most likely culprit).
+const int _kFireVerifyWindowSeconds = 8;
+const int _kFireVerifyRequiredHits = 3;
+const int _kFireVerifyMaxMisses = 2;
+const double _kFireVerifyMaxCenterDrift = 0.25;
+const bool _kFireRequireFlicker = true;
+const double _kFireMinFlicker = 6.0; // mean |luma diff| (0-255) inside the box
+const int _kFireFlickerPairsRequired = 2;
+// After a rejected candidate, wait this long before starting another check,
+// so one static false positive doesn't re-trigger verification forever.
+const int _kFireRejectCooldownSeconds = 20;
 
 class _IsolateInit {
   final SendPort mainSendPort;
@@ -151,6 +184,19 @@ class HomeModeService {
   DateTime _lastPersonAlertTime = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastPersonSeenTime = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastFireAlertTime = DateTime.fromMillisecondsSinceEpoch(0);
+
+  // Fire double-check state (see the _kFireVerify* constants).
+  bool _fireVerifyActive = false;
+  List<double>? _fireCandidateBbox;
+  final List<double> _fireVerifyConfidences = [];
+  int _fireVerifyHits = 0;
+  int _fireVerifyMisses = 0;
+  int _fireFlickerMeasured = 0;
+  int _fireFlickerPassed = 0;
+  List<double> _fireLatestBbox = const [0.0, 0.0, 1.0, 1.0];
+  Timer? _fireVerifyTimer;
+  DateTime _lastFireRejectedTime = DateTime.fromMillisecondsSinceEpoch(0);
+
   static const int PERSON_CLEAR_SECONDS = 30;
   static const int PERSON_REALERT_SECONDS = 60;
   static const int FIRE_REALERT_SECONDS = 30;
@@ -258,6 +304,7 @@ class HomeModeService {
     _isGracePeriodActive = true;
     _gracePeriodSecondsRemaining = durationSeconds;
     _isMotionDetected = false;
+    _cancelFireVerification();
 
     _unlockExposureAndFocus();
 
@@ -350,6 +397,7 @@ class HomeModeService {
         'personConfidenceThreshold': _personConfidenceThreshold,
         'fireConfidenceThreshold': _fireConfidenceThreshold,
         'fireDetectionEnabled': _fireDetectionEnabled,
+        'forceFireCheck': _fireVerifyActive,
         'yRowStride': cameraImage.planes[0].bytesPerRow,
         'yPixelStride': cameraImage.planes[0].bytesPerPixel ?? 1,
       };
@@ -405,6 +453,7 @@ class HomeModeService {
         'personConfidenceThreshold': _personConfidenceThreshold,
         'fireConfidenceThreshold': _fireConfidenceThreshold,
         'fireDetectionEnabled': _fireDetectionEnabled,
+        'forceFireCheck': _fireVerifyActive,
         'formatGroup': rgbBytes != null ? 'rgb888' : 'gray',
         'rgbBytes': rgbBytes,
       });
@@ -460,6 +509,8 @@ class HomeModeService {
                 ?.map((d) => Map<String, dynamic>.from(d as Map))
                 .toList() ??
             const [],
+        fireRan: data['fireRan'] as bool? ?? false,
+        fireFlicker: (data['fireFlicker'] as num?)?.toDouble() ?? -1.0,
       );
     }
   }
@@ -474,6 +525,8 @@ class HomeModeService {
     required double personConfidence,
     required List<double> personBbox,
     required List<Map<String, dynamic>> fireDetections,
+    required bool fireRan,
+    required double fireFlicker,
   }) {
     if (_isGracePeriodActive) return;
 
@@ -520,23 +573,20 @@ class HomeModeService {
       print('✅ No person for ${PERSON_CLEAR_SECONDS}s — person alert re-armed.');
     }
 
-    // ── Fire/smoke branch (independent of the person branch) ──────────
-    if (_kFireDetectionEnabled &&
-        fireDetections.isNotEmpty &&
-        now.difference(_lastFireAlertTime).inSeconds >= FIRE_REALERT_SECONDS) {
-      print('🔥🔥🔥 FIRE/SMOKE CONFIRMED: '
-          '${fireDetections.map((d) => '${d['label']} (${(d['confidence'] as double).toStringAsFixed(2)})').join(', ')} 🔥🔥🔥');
-      _lastFireAlertTime = now;
-
-      onObjectsDetected?.call(
-        fireDetections
-            .map((d) => {
-                  ...d,
-                  'confirmedByModel': true,
-                  'category': 'fire',
-                })
-            .toList(),
-      );
+    // ── Fire branch (independent of the person branch) ────────────────
+    // A fire detection is only a CANDIDATE here; the alert is emitted by
+    // _evaluateFireVerification once the double check passes.
+    if (_kFireDetectionEnabled && _fireDetectionEnabled) {
+      if (!_fireVerifyActive) {
+        final canStart = fireDetections.isNotEmpty &&
+            now.difference(_lastFireAlertTime).inSeconds >= FIRE_REALERT_SECONDS &&
+            now.difference(_lastFireRejectedTime).inSeconds >= _kFireRejectCooldownSeconds;
+        if (canStart) {
+          _startFireVerification(fireDetections.first);
+        }
+      } else if (fireRan) {
+        _recordFireVerificationFrame(fireDetections, fireFlicker);
+      }
     }
 
     if (_isMotionDetected != hasMotion) {
@@ -546,13 +596,180 @@ class HomeModeService {
 
   }
 
+  // ── Fire double-check ──────────────────────────────────────────────────
+
+  void _startFireVerification(Map<String, dynamic> candidate) {
+    final bbox = (candidate['bbox'] as List).cast<double>();
+    final conf = (candidate['confidence'] as double);
+
+    _fireVerifyActive = true;
+    _fireCandidateBbox = bbox;
+    _fireLatestBbox = bbox;
+    _fireVerifyConfidences
+      ..clear()
+      ..add(conf);
+    _fireVerifyHits = 0;
+    _fireVerifyMisses = 0;
+    _fireFlickerMeasured = 0;
+    _fireFlickerPassed = 0;
+
+    // The window is a hard stop even if no more frames ever arrive.
+    _fireVerifyTimer?.cancel();
+    _fireVerifyTimer = Timer(
+      const Duration(seconds: _kFireVerifyWindowSeconds),
+      () => _finishFireVerification(timedOut: true),
+    );
+
+    print('🔎 [FireVerify] fire candidate (${conf.toStringAsFixed(2)}) — double-checking '
+        'for up to ${_kFireVerifyWindowSeconds}s before alerting...');
+  }
+
+  void _recordFireVerificationFrame(List<Map<String, dynamic>> fireDetections, double flicker) {
+    final candidate = _fireCandidateBbox;
+    if (candidate == null) return;
+
+    // Find a detection near the candidate's position.
+    Map<String, dynamic>? match;
+    double matchDrift = 0;
+    for (final d in fireDetections) {
+      final bbox = (d['bbox'] as List).cast<double>();
+      final drift = _centerDistance(candidate, bbox);
+      if (drift <= _kFireVerifyMaxCenterDrift) {
+        match = d;
+        matchDrift = drift;
+        break;
+      }
+    }
+
+    if (match == null) {
+      _fireVerifyMisses++;
+      print('🔎 [FireVerify] frame: no consistent fire '
+          '(hits=$_fireVerifyHits misses=$_fireVerifyMisses/$_kFireVerifyMaxMisses)');
+    } else {
+      _fireVerifyHits++;
+      _fireVerifyConfidences.add(match['confidence'] as double);
+      _fireLatestBbox = (match['bbox'] as List).cast<double>();
+      if (flicker >= 0) {
+        _fireFlickerMeasured++;
+        if (flicker >= _kFireMinFlicker) _fireFlickerPassed++;
+      }
+      print('🔎 [FireVerify] frame: fire re-detected '
+          '(conf=${(match['confidence'] as double).toStringAsFixed(2)}, '
+          'drift=${matchDrift.toStringAsFixed(2)}, '
+          'flicker=${flicker < 0 ? 'n/a' : flicker.toStringAsFixed(1)}) '
+          'hits=$_fireVerifyHits/$_kFireVerifyRequiredHits');
+    }
+
+    _evaluateFireVerification();
+  }
+
+  void _evaluateFireVerification() {
+    if (!_fireVerifyActive) return;
+
+    if (_fireVerifyMisses > _kFireVerifyMaxMisses) {
+      _finishFireVerification(timedOut: false, tooManyMisses: true);
+      return;
+    }
+
+    if (_fireVerifyHits >= _kFireVerifyRequiredHits) {
+      _finishFireVerification(timedOut: false);
+    }
+  }
+
+  /// Decides the outcome. Called when enough hits arrived, too many misses
+  /// accumulated, or the window timer fired.
+  void _finishFireVerification({required bool timedOut, bool tooManyMisses = false}) {
+    if (!_fireVerifyActive) return;
+
+    final persistenceOk = _fireVerifyHits >= _kFireVerifyRequiredHits;
+
+    // Flicker: if it genuinely couldn't be measured (no usable previous
+    // frame), don't punish the candidate for it — but say so in the log.
+    bool flickerOk = true;
+    String flickerNote = 'disabled';
+    if (_kFireRequireFlicker) {
+      if (_fireFlickerMeasured == 0) {
+        flickerNote = 'not measurable (skipped)';
+      } else {
+        final needed = _fireFlickerMeasured < _kFireFlickerPairsRequired
+            ? _fireFlickerMeasured
+            : _kFireFlickerPairsRequired;
+        flickerOk = _fireFlickerPassed >= needed;
+        flickerNote = '$_fireFlickerPassed/$_fireFlickerMeasured frames flickered '
+            '(need $needed)';
+      }
+    }
+
+    final verified = persistenceOk && flickerOk;
+    final confidences = List<double>.from(_fireVerifyConfidences);
+    final avgConfidence = confidences.isEmpty
+        ? 0.0
+        : confidences.reduce((a, b) => a + b) / confidences.length;
+    final bbox = _fireLatestBbox;
+    final hits = _fireVerifyHits;
+
+    _fireVerifyTimer?.cancel();
+    _fireVerifyTimer = null;
+    _fireVerifyActive = false;
+    _fireCandidateBbox = null;
+    _fireVerifyConfidences.clear();
+
+    if (verified) {
+      print('🔥🔥🔥 FIRE VERIFIED — hits=$hits, flicker: $flickerNote, '
+          'avg conf=${avgConfidence.toStringAsFixed(2)} 🔥🔥🔥');
+      _lastFireAlertTime = DateTime.now();
+      onObjectsDetected?.call([
+        {
+          'label': 'fire',
+          'confidence': avgConfidence,
+          'bbox': bbox,
+          'confirmedByModel': true,
+          'verified': true,
+          'verifyHits': hits,
+          'category': 'fire',
+        }
+      ]);
+    } else {
+      final reason = !persistenceOk
+          ? (tooManyMisses
+              ? 'fire was not re-detected consistently'
+              : (timedOut
+                  ? 'only $hits/$_kFireVerifyRequiredHits confirmations in the window'
+                  : 'not enough confirmations'))
+          : 'region did not flicker like a flame ($flickerNote)';
+      print('✅ [FireVerify] candidate REJECTED as a likely false alarm — $reason. '
+          'No alert sent.');
+      _lastFireRejectedTime = DateTime.now();
+    }
+  }
+
+  void _cancelFireVerification() {
+    _fireVerifyTimer?.cancel();
+    _fireVerifyTimer = null;
+    _fireVerifyActive = false;
+    _fireCandidateBbox = null;
+    _fireVerifyConfidences.clear();
+    _fireVerifyHits = 0;
+    _fireVerifyMisses = 0;
+  }
+
+  /// Distance between two normalized boxes' centers (0 = identical position).
+  double _centerDistance(List<double> a, List<double> b) {
+    final ax = (a[0] + a[2]) / 2, ay = (a[1] + a[3]) / 2;
+    final bx = (b[0] + b[2]) / 2, by = (b[1] + b[3]) / 2;
+    final dx = ax - bx, dy = ay - by;
+    return sqrt(dx * dx + dy * dy);
+  }
+
   void setMotionDetectionEnabled(bool enabled) => _motionDetectionEnabled = enabled;
 
   /// Now actually wired to the fire model — when false, the fire model is
   /// skipped entirely on gate-open (real CPU/battery saving), not just a
   /// display toggle.
-  void setFireDetectionEnabled(bool enabled) =>
-      _fireDetectionEnabled = enabled && _kFireDetectionEnabled;
+  void setFireDetectionEnabled(bool enabled) {
+    _fireDetectionEnabled = enabled && _kFireDetectionEnabled;
+    if (!_fireDetectionEnabled) _cancelFireVerification();
+  }
 
   void setMotionThreshold(double threshold) {
     _motionThreshold = threshold;
@@ -585,6 +802,7 @@ class HomeModeService {
 
   Future<void> terminateIsolate() async {
     cancelGracePeriod();
+    _cancelFireVerification();
     if (_isIsolateReady && _isolateSendPort != null) {
       _isolateSendPort!.send({'type': 'dispose'});
       await Future.delayed(const Duration(milliseconds: 80));
@@ -609,6 +827,8 @@ class HomeModeService {
     _lastPersonAlertTime = DateTime.fromMillisecondsSinceEpoch(0);
     _lastPersonSeenTime = DateTime.fromMillisecondsSinceEpoch(0);
     _lastFireAlertTime = DateTime.fromMillisecondsSinceEpoch(0);
+    _lastFireRejectedTime = DateTime.fromMillisecondsSinceEpoch(0);
+    _cancelFireVerification();
     _frameCounter = 0;
   }
 
@@ -650,6 +870,14 @@ class _MotionDetectorWorker {
   // structure on every single inference.
   List? _personOutputBuffer;
   List? _fireOutputBuffer;
+
+  // The luma plane (and its geometry) from the last frame the FIRE model ran
+  // on — used to measure whether a detected region flickers between frames.
+  Uint8List? _lastFireCheckY;
+  int _lastFireCheckWidth = 0;
+  int _lastFireCheckHeight = 0;
+  int _lastFireCheckRowStride = 0;
+  int _lastFireCheckPixelStride = 1;
 
   DateTime _lastModelRun = DateTime.now().subtract(const Duration(seconds: 10));
   // Shared throttle covering BOTH models together (one gate-open event runs
@@ -730,6 +958,7 @@ class _MotionDetectorWorker {
       final personConfidenceThreshold = message['personConfidenceThreshold'] as double? ?? 0.5;
       final fireConfidenceThreshold = message['fireConfidenceThreshold'] as double? ?? 0.5;
       final fireDetectionEnabled = message['fireDetectionEnabled'] as bool? ?? true;
+      final forceFireCheck = message['forceFireCheck'] as bool? ?? false;
       final width = message['width'] as int;
       final height = message['height'] as int;
       final yRowStride = message['yRowStride'] as int? ?? width;
@@ -792,12 +1021,19 @@ class _MotionDetectorWorker {
       double personConfidence = 0.0;
       List<double> personBbox = const [0.0, 0.0, 1.0, 1.0];
       List<Map<String, dynamic>> fireDetections = const [];
+      bool fireRan = false;
+      double fireFlicker = -1.0;
 
-      final anyModelAvailable =
-          _personInterpreter != null || (fireDetectionEnabled && _fireInterpreter != null);
+      // Person detection still needs the motion gate. Fire detection runs on
+      // the gate too, but ALSO whenever the service asks for a verification
+      // frame (forceFireCheck) — a steady flame barely moves, so waiting for
+      // pixel motion would starve the double check.
+      final runPerson = gateOpen && _personInterpreter != null;
+      final runFire = (gateOpen || forceFireCheck) &&
+          fireDetectionEnabled &&
+          _fireInterpreter != null;
 
-      final canRunModels = gateOpen &&
-          anyModelAvailable &&
+      final canRunModels = (runPerson || runFire) &&
           DateTime.now().difference(_lastModelRun).inMilliseconds >= _minModelIntervalMs;
 
       if (canRunModels) {
@@ -826,7 +1062,7 @@ class _MotionDetectorWorker {
           final input = prepared.$1;
           final lb = prepared.$2;
 
-          if (_personInterpreter != null) {
+          if (runPerson) {
             final results = _runModel(
               'person',
               _personInterpreter!,
@@ -844,7 +1080,7 @@ class _MotionDetectorWorker {
             }
           }
 
-          if (fireDetectionEnabled && _fireInterpreter != null) {
+          if (runFire) {
             final results = _runModel(
               'fire',
               _fireInterpreter!,
@@ -855,6 +1091,7 @@ class _MotionDetectorWorker {
               classNames: _kFireClassNames,
               confidenceThreshold: fireConfidenceThreshold,
             );
+            fireRan = true;
             fireDetections = results
                 .map((d) => {
                       'label': d.label,
@@ -862,6 +1099,27 @@ class _MotionDetectorWorker {
                       'bbox': d.bbox,
                     })
                 .toList();
+
+            // Flicker: how much did the detected region's brightness change
+            // since the previous frame the fire model ran on? Static red/orange
+            // objects score ~0 (sensor noise only); real flames fluctuate.
+            if (results.isNotEmpty) {
+              fireFlicker = _measureFlicker(
+                results.first.bbox,
+                currentYPlane,
+                width,
+                height,
+                yRowStride,
+                yPixelStride,
+              );
+            }
+
+            // Remember this frame for the next comparison.
+            _lastFireCheckY = currentYPlane;
+            _lastFireCheckWidth = width;
+            _lastFireCheckHeight = height;
+            _lastFireCheckRowStride = yRowStride;
+            _lastFireCheckPixelStride = yPixelStride;
           }
         } catch (e, st) {
           // Inference failure on this one frame shouldn't take down the
@@ -882,10 +1140,55 @@ class _MotionDetectorWorker {
           'personConfidence': personConfidence,
           'personBbox': personBbox,
           'fireDetections': fireDetections,
+          'fireRan': fireRan,
+          'fireFlicker': fireFlicker,
         }
       };
     }
     return null;
+  }
+
+  /// Mean absolute luma difference (0-255) inside [bbox] (normalized coords)
+  /// between the current frame and the previous fire-check frame. Returns -1
+  /// when it can't be measured (no previous frame, different geometry, or a
+  /// degenerate box) so the caller can treat it as "unknown", not "static".
+  double _measureFlicker(
+    List<double> bbox,
+    Uint8List currentY,
+    int width,
+    int height,
+    int rowStride,
+    int pixelStride,
+  ) {
+    final prev = _lastFireCheckY;
+    if (prev == null ||
+        _lastFireCheckWidth != width ||
+        _lastFireCheckHeight != height ||
+        _lastFireCheckRowStride != rowStride ||
+        _lastFireCheckPixelStride != pixelStride ||
+        prev.length != currentY.length) {
+      return -1.0;
+    }
+
+    final x1 = (bbox[0] * width).floor().clamp(0, width - 1);
+    final y1 = (bbox[1] * height).floor().clamp(0, height - 1);
+    final x2 = (bbox[2] * width).ceil().clamp(0, width);
+    final y2 = (bbox[3] * height).ceil().clamp(0, height);
+    if (x2 - x1 < 4 || y2 - y1 < 4) return -1.0; // too small to be meaningful
+
+    const step = 2; // sample every 2nd pixel in the box — plenty, and cheap
+    int sum = 0;
+    int count = 0;
+    for (int y = y1; y < y2; y += step) {
+      final rowBase = y * rowStride;
+      for (int x = x1; x < x2; x += step) {
+        final idx = rowBase + x * pixelStride;
+        if (idx >= currentY.length) continue;
+        sum += (currentY[idx] - prev[idx]).abs();
+        count++;
+      }
+    }
+    return count == 0 ? -1.0 : sum / count;
   }
 
   /// Decodes+letterbox-resizes the raw frame straight into a [1,3,640,640]

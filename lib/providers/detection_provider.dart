@@ -83,9 +83,16 @@ class DetectionProvider extends ChangeNotifier {
   static const bool _alertOnFireReviewTimeout = false;
 
   /// true  = a fire detection is sent to the admin and only alarms once approved.
-  /// false = the previous behaviour: a fire detection alarms immediately.
+  /// false = no admin step: the alert fires as soon as HomeModeService reports
+  ///         a fire. Those reports have ALREADY passed the service's automatic
+  ///         double check (persistence + spatial consistency + flicker over
+  ///         several fresh frames), so this is not a raw single-frame alarm.
   /// Smoke is ignored in both modes.
-  static const bool _requireFireApproval = true;
+  ///
+  /// TEMPORARILY false: admin approval is switched off in favour of the
+  /// automatic double check. All the admin-review code below is left in place
+  /// untouched — set this back to true to restore it.
+  static const bool _requireFireApproval = false;
 
   bool get hasPendingFireReview => _pendingFireReviewId != null;
 
@@ -600,7 +607,7 @@ class DetectionProvider extends ChangeNotifier {
             print('🔥 $label suspected ($confidence%) — requesting admin approval');
             _requestFireApproval(label, confidence);
           } else {
-            print('🔥 Fire detected! Confidence: $confidence%');
+            print('🔥 Fire VERIFIED by automatic double check! Confidence: $confidence%');
             _triggerAlert(type: 'fire', confidence: confidence);
           }
         } else {
