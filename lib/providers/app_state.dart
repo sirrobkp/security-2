@@ -7,6 +7,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../models/alert.dart';
 import '../models/phone_number.dart';
 import '../models/security_settings.dart';
+import '../services/alert_storage_service.dart';
 
 class AppState extends ChangeNotifier {
   final FirebaseFirestore _firestore = FirebaseFirestore.instanceFor(
@@ -22,6 +23,8 @@ class AppState extends ChangeNotifier {
   Alert? _currentThreat;
   int _unreadAlertCount = 0;
   final List<Alert> _alertHistory = [];
+  // Permanent on-device alert storage (shared singleton with AlertService).
+  final AlertStorageService _alertStorage = AlertStorageService();
   List<PhoneNumber> _phoneNumbers = [];
   final Map<String, bool> _detectionSettings = {
     'motion': true,
@@ -60,6 +63,70 @@ class AppState extends ChangeNotifier {
   AppState() {
     _loadSettings();
     _loadFromFirestore();
+    loadAlertHistory();
+  }
+
+  /// Restores saved alerts into memory on startup. This was the missing step:
+  /// alerts were being written to storage but never read back.
+  Future<void> loadAlertHistory() async {
+    try {
+      await _migrateLegacyAlertHistory();
+
+      final saved = await _alertStorage.load();
+      // An alert can arrive while this load is still running; keep it and
+      // don't add a second copy.
+      final liveIds = _alertHistory.map((a) => a.id).toSet();
+      _alertHistory.addAll(saved.where((a) => !liveIds.contains(a.id)));
+      _alertHistory.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+      // Restored alerts are old news: _unreadAlertCount is deliberately
+      // left alone so the badge doesn't jump after every restart.
+      notifyListeners();
+      print('✅ Loaded ${_alertHistory.length} saved alerts from local storage');
+    } catch (e) {
+      print('❌ Error loading alert history: $e');
+    }
+  }
+
+  /// One-time import of alerts that the OLD code saved to SharedPreferences
+  /// under 'alert_history' but never loaded back. Without this, the alerts
+  /// that already exist on a user's phone would be orphaned.
+  Future<void> _migrateLegacyAlertHistory() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString('alert_history');
+    if (raw == null) return;
+
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } catch (e) {
+      // Unreadable: leave the key untouched rather than destroy the data.
+      print('⚠️ Legacy alert history is unreadable, leaving it in place: $e');
+      return;
+    }
+    if (decoded is! List) return;
+
+    final legacy = <Alert>[];
+    int failed = 0;
+    for (final entry in decoded) {
+      try {
+        legacy.add(Alert.fromJson(Map<String, dynamic>.from(entry as Map)));
+      } catch (_) {
+        failed++;
+      }
+    }
+
+    if (legacy.isNotEmpty) {
+      await _alertStorage.addAll(legacy);
+    }
+
+    // Only delete the old copy once everything in it was imported. If
+    // addAll threw, we never get here and the import retries next launch.
+    if (failed == 0) {
+      await prefs.remove('alert_history');
+      print('📦 Migrated ${legacy.length} legacy alerts to permanent storage');
+    } else {
+      print('⚠️ $failed legacy alert entries could not be read; keeping the old copy');
+    }
   }
 
   Future<void> _loadFromFirestore() async {
@@ -213,7 +280,10 @@ class AppState extends ChangeNotifier {
     if (threat != null) {
       _alertHistory.insert(0, threat);
       _unreadAlertCount++;
-      _saveAlertHistory();
+      // AlertService also saves every alert it creates; saving the same id
+      // twice is a no-op. This write covers any path that reaches here
+      // without going through AlertService.
+      _persistAlert(threat);
     }
     notifyListeners();
   }
@@ -256,10 +326,22 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void clearAlertHistory() {
+  /// Permanently deletes ALL alerts and their snapshot images from this
+  /// device. (Was `void`; returning a Future is source-compatible with any
+  /// existing callers.)
+  Future<void> clearAlertHistory() async {
     _alertHistory.clear();
-    _saveAlertHistory();
+    _currentThreat = null;
     notifyListeners();
+    await _alertStorage.clear();
+  }
+
+  /// Permanently deletes one alert and its snapshot image from this device.
+  Future<void> deleteAlert(String id) async {
+    _alertHistory.removeWhere((a) => a.id == id);
+    if (_currentThreat?.id == id) _currentThreat = null;
+    notifyListeners();
+    await _alertStorage.delete(id);
   }
 
   void setHomeMode(bool enabled) {
@@ -360,10 +442,13 @@ class AppState extends ChangeNotifier {
     await prefs.setString('phone_numbers', jsonEncode(jsonList));
   }
 
-  Future<void> _saveAlertHistory() async {
-    final prefs = await SharedPreferences.getInstance();
-    final jsonList = _alertHistory.map((a) => a.toJson()).toList();
-    await prefs.setString('alert_history', jsonEncode(jsonList));
+  /// Never throws: a storage problem must not break alert handling.
+  Future<void> _persistAlert(Alert alert) async {
+    try {
+      await _alertStorage.add(alert);
+    } catch (e) {
+      print('❌ Error saving alert to local storage: $e');
+    }
   }
 
   Future<void> _saveSecuritySettings() async {

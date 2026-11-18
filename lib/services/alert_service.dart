@@ -9,9 +9,13 @@ import '../models/alert.dart';
 import '../models/phone_number.dart';
 import 'twilio_whatsapp_service.dart';
 import 'location_service.dart';
+import 'alert_storage_service.dart';
 
 class AlertService {
   final AudioPlayer _audioPlayer = AudioPlayer();
+
+  // Permanent local storage for alert history (shared singleton).
+  final AlertStorageService _storage = AlertStorageService();
   bool _isPlayingAlarm = false;
   Timer? _alarmTimer;
   
@@ -69,6 +73,11 @@ class AlertService {
       imagePath: savedImagePath,
     );
     
+    // Start saving to permanent local storage immediately. It is not awaited
+    // here so a slow disk can never delay the alarm; it is awaited at the end
+    // of this method so the alert is on disk before triggerAlert returns.
+    final persistFuture = _persistAlert(alert);
+
     // Callback for UI
     onAlertCreated?.call(alert);
     
@@ -80,6 +89,17 @@ class AlertService {
     // Send WhatsApp alerts via Twilio
     if (sendWhatsApp && phoneNumbers.isNotEmpty) {
       await _sendWhatsAppAlerts(alert, phoneNumbers, snapshot, audioFile, location, address);
+    }
+
+    await persistFuture;
+  }
+
+  /// Never throws: a storage problem must not stop the alarm or WhatsApp.
+  Future<void> _persistAlert(Alert alert) async {
+    try {
+      await _storage.add(alert);
+    } catch (e) {
+      print('❌ Failed to save alert to local storage: $e');
     }
   }
   

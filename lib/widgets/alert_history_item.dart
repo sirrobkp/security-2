@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:securevision_flutter/image_viewer.dart';
 import '../models/alert.dart';
 
+/// Logical size (px) of the square snapshot thumbnail. Used both for the box
+/// and to decide how large the image needs to be decoded.
+const double _kThumbnailSize = 60;
 
 class AlertHistoryItem extends StatelessWidget {
   final Alert alert;
@@ -14,6 +17,16 @@ class AlertHistoryItem extends StatelessWidget {
     final config = _getAlertConfig();
     final isCameraDetection = alert.isCameraDetection;
     final hasImage = alert.imagePath != null && File(alert.imagePath!).existsSync();
+
+    // Decode the snapshot at thumbnail size instead of full resolution. The
+    // box is square and the image is cropped with BoxFit.cover, so for a
+    // landscape photo it is the HEIGHT that must reach the box size. Decoding
+    // at 2x the box width keeps the thumbnail sharp for landscape images up to
+    // 2:1 (and any portrait ones), while still using a small fraction of the
+    // memory of a full-size decode. The fullscreen ImageViewer is unaffected
+    // and still loads the original.
+    final devicePixelRatio = MediaQuery.of(context).devicePixelRatio;
+    final thumbnailDecodeWidth = (_kThumbnailSize * 2 * devicePixelRatio).round();
 
     return GestureDetector(
       onTap: () {
@@ -44,8 +57,8 @@ class AlertHistoryItem extends StatelessWidget {
             // Thumbnail Image (only for camera detections)
             if (isCameraDetection)
               Container(
-                width: 60,
-                height: 60,
+                width: _kThumbnailSize,
+                height: _kThumbnailSize,
                 margin: const EdgeInsets.only(right: 12),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(12),
@@ -60,6 +73,7 @@ class AlertHistoryItem extends StatelessWidget {
                         child: Image.file(
                           File(alert.imagePath!),
                           fit: BoxFit.cover,
+                          cacheWidth: thumbnailDecodeWidth,
                           errorBuilder: (context, error, stackTrace) {
                             return _buildPlaceholderIcon(config);
                           },
