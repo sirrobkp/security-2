@@ -3,6 +3,7 @@ import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/material.dart';
 import 'dart:ui' as ui;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'zone_widgets.dart';
 
 class CameraView extends StatefulWidget {
   final bool isLive;
@@ -14,6 +15,9 @@ class CameraView extends StatefulWidget {
   final bool personDetectionEnabled;
   final bool fireDetectionEnabled;
 
+  /// Non-null while the user is drawing a detection zone on this view.
+  final ZoneEditorController? zoneEditor;
+
   const CameraView({
     super.key,
     this.isLive = true,
@@ -24,6 +28,7 @@ class CameraView extends StatefulWidget {
     this.onFireDetectionToggle,
     this.personDetectionEnabled = true,
     this.fireDetectionEnabled = true,
+    this.zoneEditor,
   });
 
   @override
@@ -120,6 +125,10 @@ class _CameraViewState extends State<CameraView> with TickerProviderStateMixin {
                     child: widget.cameraFeed ?? _buildPlaceholderFeed(),
                   ),
 
+                  // Detection zone (read-only) — dims everything outside it
+                  if (widget.zoneEditor == null)
+                    const ZoneOverlay(key: ValueKey('zone-overlay')),
+
                   // Grid Overlay
                   CustomPaint(
                     painter: SurveillanceGridPainter(
@@ -128,8 +137,15 @@ class _CameraViewState extends State<CameraView> with TickerProviderStateMixin {
                     size: Size.infinite,
                   ),
 
-                  // Scan Line Animation
-                  _buildScanLine(),
+                  // Scan Line Animation (hidden while drawing — too distracting)
+                  if (widget.zoneEditor == null) _buildScanLine(),
+
+                  // Zone drawing canvas (touch + TV remote)
+                  if (widget.zoneEditor != null)
+                    ZoneEditorCanvas(
+                      key: const ValueKey('zone-editor'),
+                      controller: widget.zoneEditor!,
+                    ),
 
                   // LIVE Badge (Top Left)
                   Positioned(
@@ -329,28 +345,20 @@ class _CameraViewState extends State<CameraView> with TickerProviderStateMixin {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              GestureDetector(
+              _StatusIconButton(
                 onTap: widget.onPersonDetectionToggle,
-                child: Icon(
-                  widget.personDetectionEnabled
-                      ? LucideIcons.shield
-                      : LucideIcons.shield,
-                  size: 14,
-                  color: widget.personDetectionEnabled
-                      ? const Color(0xFF00FF88)
-                      : Colors.white,
-                ),
+                icon: LucideIcons.shield,
+                color: widget.personDetectionEnabled
+                    ? const Color(0xFF00FF88)
+                    : Colors.white,
               ),
-              const SizedBox(width: 12),
-              GestureDetector(
+              const SizedBox(width: 4),
+              _StatusIconButton(
                 onTap: widget.onFireDetectionToggle,
-                child: Icon(
-                  widget.fireDetectionEnabled ? Icons.local_fire_department : Icons.local_fire_department,
-                  size: 14,
-                  color: widget.fireDetectionEnabled
-                      ? const Color(0xFFFF6600)
-                      : Colors.white,
-                ),
+                icon: Icons.local_fire_department,
+                color: widget.fireDetectionEnabled
+                    ? const Color(0xFFFF6600)
+                    : Colors.white,
               ),
             ],
           ),
@@ -361,8 +369,36 @@ class _CameraViewState extends State<CameraView> with TickerProviderStateMixin {
 
   Widget _buildThreatOverlay() {
     return Positioned.fill(
-      child: Container(
-        color: Colors.black.withOpacity(0.3),
+      child: IgnorePointer(
+        child: Container(
+          color: Colors.black.withOpacity(0.3),
+        ),
+      ),
+    );
+  }
+}
+
+/// A status icon that works with touch AND a TV remote (focus ring + OK).
+class _StatusIconButton extends StatelessWidget {
+  const _StatusIconButton({
+    required this.onTap,
+    required this.icon,
+    required this.color,
+  });
+
+  final VoidCallback? onTap;
+  final IconData icon;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return TvFocusable(
+      onActivate: onTap,
+      borderRadius: 20,
+      builder: (context, focused) => Padding(
+        // Bigger hit area than the 14px glyph so it's usable with a finger or a D-pad.
+        padding: const EdgeInsets.all(6),
+        child: Icon(icon, size: 16, color: color),
       ),
     );
   }

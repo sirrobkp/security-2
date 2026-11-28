@@ -12,6 +12,8 @@ import '../widgets/threat_alert.dart';
 import '../widgets/whatsapp_modal.dart';
 import '../widgets/camera_view.dart';
 import '../widgets/rtsp_camera_view.dart';
+import '../widgets/zone_widgets.dart';
+import '../services/zone_service.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class MonitorTab extends StatefulWidget {
@@ -23,10 +25,12 @@ class MonitorTab extends StatefulWidget {
 
 class _MonitorTabState extends State<MonitorTab> {
   VideoPlayerController? _videoController;
+  ZoneEditorController? _zoneEditor; // non-null while the user is drawing a zone
 
   @override
   void dispose() {
     _videoController?.dispose();
+    _zoneEditor?.dispose();
     super.dispose();
   }
 
@@ -39,6 +43,72 @@ class _MonitorTabState extends State<MonitorTab> {
     await _videoController!.initialize();
     await _videoController!.play();
     setState(() {});
+  }
+
+  // ── Detection zone ─────────────────────────────────────────────────────
+
+  /// Zones are remembered per camera source.
+  String _zoneKeyFor(AppState appState) {
+    switch (appState.videoSource) {
+      case 'rtsp':
+        final url = appState.rtspConfigs.isNotEmpty
+            ? (appState.rtspConfigs[0]['url'] ?? '')
+            : '';
+        return ZoneService.keyForUrl(url);
+      case 'upload':
+        return 'upload';
+      default:
+        return 'camera';
+    }
+  }
+
+  /// Tells ZoneService which source is on screen and which camera (if any)
+  /// produces the frames, so detections can be mapped onto the view.
+  void _syncZoneContext(AppState appState, DetectionProvider detectionProvider) {
+    final zs = ZoneService.instance;
+    zs.bindCamera(
+      appState.videoSource == 'camera' ? detectionProvider.cameraController : null,
+    );
+    final key = _zoneKeyFor(appState);
+    if (zs.activeKey != key) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) zs.setActiveSource(key);
+      });
+    }
+  }
+
+  void _startZoneEdit() {
+    if (_zoneEditor != null) return;
+    final existing = ZoneService.instance.activeZone;
+    setState(() => _zoneEditor = ZoneEditorController(initial: existing?.points));
+  }
+
+  Future<void> _saveZoneEdit() async {
+    final editor = _zoneEditor;
+    if (editor == null || !editor.canSave) return;
+    await ZoneService.instance.saveZone(editor.points);
+    if (!mounted) return;
+    setState(() => _zoneEditor = null);
+    _disposeEditorLater(editor);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Zone saved — the alarm now only sounds for a person or fire inside it.'),
+        backgroundColor: Color(0xFF16a34a),
+        duration: Duration(seconds: 4),
+      ),
+    );
+  }
+
+  void _cancelZoneEdit() {
+    final editor = _zoneEditor;
+    if (editor == null) return;
+    setState(() => _zoneEditor = null);
+    _disposeEditorLater(editor);
+  }
+
+  // Dispose after the frame so no widget is still listening when it happens.
+  void _disposeEditorLater(ZoneEditorController editor) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => editor.dispose());
   }
 
   /// Exact replica of Settings tab camera connect logic
@@ -105,12 +175,20 @@ class _MonitorTabState extends State<MonitorTab> {
         final int maxCameras = subscriptionProvider.maxAllowedCameras;
         final bool hasCameras = maxCameras > 0 && appState.isConnected;
 
+        _syncZoneContext(appState, detectionProvider);
+        if (!hasCameras && _zoneEditor != null) {
+          // Camera went away while drawing — don't strand the user in the editor.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _cancelZoneEdit();
+          });
+        }
+
         // Handle video upload mode
         if (appState.videoSource == 'upload' && appState.uploadedVideoPath != null && _videoController == null) {
           _playUploadedVideo(appState.uploadedVideoPath!);
         }
 
-        return Container(
+        final content = Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topLeft,
@@ -132,7 +210,11 @@ class _MonitorTabState extends State<MonitorTab> {
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onDoubleTap: () => _handleDisconnect(detectionProvider, appState),
+                      // Off while drawing: quick successive taps add corners and
+                      // must not disconnect the camera.
+                      onDoubleTap: _zoneEditor == null
+                          ? () => _handleDisconnect(detectionProvider, appState)
+                          : null,
                       child: _buildCameraView(appState, detectionProvider),
                     ),
                   ),
@@ -143,10 +225,13 @@ class _MonitorTabState extends State<MonitorTab> {
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _handleStartCamera(detectionProvider, appState),
-                          child: Container(
+                        // Focusable so a TV remote can press it (OK) — a plain
+                        // GestureDetector can't be reached with a D-pad.
+                        TvFocusable(
+                          autofocus: true,
+                          borderRadius: 80,
+                          onActivate: () => _handleStartCamera(detectionProvider, appState),
+                          builder: (context, focused) => Container(
                             padding: const EdgeInsets.all(24),
                             decoration: BoxDecoration(
                               color: const Color(0xFF1f2937).withOpacity(0.5),
@@ -155,7 +240,7 @@ class _MonitorTabState extends State<MonitorTab> {
                             child: Icon(
                               LucideIcons.videoOff,
                               size: 48,
-                              color: Colors.white.withOpacity(0.3),
+                              color: Colors.white.withOpacity(focused ? 0.9 : 0.3),
                             ),
                           ),
                         ),
@@ -174,8 +259,18 @@ class _MonitorTabState extends State<MonitorTab> {
                   ),
                 ),
 
-              // Panic Button at bottom (only in street mode)
-              if (appState.isStreetMode && hasCameras)
+              // Detection zone: status bar, or the drawing toolbar while editing
+              if (hasCameras)
+                _zoneEditor != null
+                    ? ZoneEditorToolbar(
+                        controller: _zoneEditor!,
+                        onSave: _saveZoneEdit,
+                        onCancel: _cancelZoneEdit,
+                      )
+                    : ZoneBar(onDraw: _startZoneEdit, onEdit: _startZoneEdit),
+
+              // Panic Button at bottom (only in street mode, hidden while drawing)
+              if (appState.isStreetMode && hasCameras && _zoneEditor == null)
                 Padding(
                   padding: const EdgeInsets.all(16),
                   child: Container(
@@ -203,6 +298,16 @@ class _MonitorTabState extends State<MonitorTab> {
             ],
           ),
         );
+
+        // While drawing, Back (phone or TV remote) cancels the editor instead
+        // of leaving the screen.
+        return PopScope(
+          canPop: _zoneEditor == null || !hasCameras,
+          onPopInvokedWithResult: (didPop, result) {
+            if (!didPop && _zoneEditor != null) _cancelZoneEdit();
+          },
+          child: content,
+        );
       },
     );
   }
@@ -221,6 +326,7 @@ class _MonitorTabState extends State<MonitorTab> {
         fireDetectionEnabled: appState.detectionSettings['fire'] ?? true,
         onPersonDetectionToggle: () => appState.toggleDetectionSetting('intrusion'),
         onFireDetectionToggle: () => appState.toggleDetectionSetting('fire'),
+        zoneEditor: _zoneEditor,
       );
     }
     
@@ -235,6 +341,7 @@ class _MonitorTabState extends State<MonitorTab> {
         fireDetectionEnabled: appState.detectionSettings['fire'] ?? true,
         onPersonDetectionToggle: () => appState.toggleDetectionSetting('intrusion'),
         onFireDetectionToggle: () => appState.toggleDetectionSetting('fire'),
+        zoneEditor: _zoneEditor,
       );
     }
     
@@ -267,6 +374,7 @@ class _MonitorTabState extends State<MonitorTab> {
         fireDetectionEnabled: appState.detectionSettings['fire'] ?? true,
         onPersonDetectionToggle: () => appState.toggleDetectionSetting('intrusion'),
         onFireDetectionToggle: () => appState.toggleDetectionSetting('fire'),
+        zoneEditor: _zoneEditor,
       );
     }
     
@@ -280,6 +388,7 @@ class _MonitorTabState extends State<MonitorTab> {
       fireDetectionEnabled: appState.detectionSettings['fire'] ?? true,
       onPersonDetectionToggle: () => appState.toggleDetectionSetting('intrusion'),
       onFireDetectionToggle: () => appState.toggleDetectionSetting('fire'),
+      zoneEditor: _zoneEditor,
     );
   }
 }

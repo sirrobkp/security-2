@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:camera/camera.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:tflite_flutter/tflite_flutter.dart';
+import 'zone_service.dart';
 
 // ─────────────────────────────────────────────────────────────────────────
 // ARCHITECTURE
@@ -64,6 +65,13 @@ const int _kFireNumClasses = 2;
 const Map<int, String> _kFireClassNames = {0: 'smoke', 1: 'fire'};
 // Only this class is ever evaluated/reported; 'smoke' (0) is deliberately ignored.
 const int _kFireClassIndex = 1;
+
+// Multi-detection decoding. The zone check must see EVERY person/fire the
+// model found, not just the top scorer — otherwise a confident person
+// outside the zone could hide a lower-scoring one inside it.
+const int _kMaxDetectionsPerClass = 6;
+const int _kMaxCandidatesExamined = 150;
+const double _kNmsIou = 0.5; // boxes overlapping more than this are one object
 
 // ── Fire double-check (replaces the admin approval step) ─────────────────
 // After a first fire detection (the "candidate"), the worker is forced to
@@ -196,6 +204,7 @@ class HomeModeService {
   List<double> _fireLatestBbox = const [0.0, 0.0, 1.0, 1.0];
   Timer? _fireVerifyTimer;
   DateTime _lastFireRejectedTime = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastOutsideZoneLog = DateTime.fromMillisecondsSinceEpoch(0);
 
   static const int PERSON_CLEAR_SECONDS = 30;
   static const int PERSON_REALERT_SECONDS = 60;
@@ -505,6 +514,10 @@ class HomeModeService {
         personConfirmed: data['personConfirmed'] as bool? ?? false,
         personConfidence: (data['personConfidence'] as num?)?.toDouble() ?? 0.0,
         personBbox: (data['personBbox'] as List?)?.cast<double>() ?? const [0.0, 0.0, 1.0, 1.0],
+        personDetections: (data['personDetections'] as List?)
+                ?.map((d) => Map<String, dynamic>.from(d as Map))
+                .toList() ??
+            const [],
         fireDetections: (data['fireDetections'] as List?)
                 ?.map((d) => Map<String, dynamic>.from(d as Map))
                 .toList() ??
@@ -524,6 +537,7 @@ class HomeModeService {
     required bool personConfirmed,
     required double personConfidence,
     required List<double> personBbox,
+    required List<Map<String, dynamic>> personDetections,
     required List<Map<String, dynamic>> fireDetections,
     required bool fireRan,
     required double fireFlicker,
@@ -540,8 +554,40 @@ class HomeModeService {
 
     final now = DateTime.now();
 
+    // ── Detection zone ─────────────────────────────────────────────────
+    // Only detections inside the user's zone may raise an alert. With no
+    // active zone, isInside() is always true and nothing changes.
+    final zones = ZoneService.instance;
+    if (modelsRan) {
+      zones.reportDetections(persons: personDetections, fires: fireDetections);
+    }
+
+    // Test EVERY person the model found, so one standing outside the zone
+    // can't mask another inside it.
+    Map<String, dynamic>? bestPerson;
+    for (final d in personDetections) {
+      final inside = zones.isInside((d['bbox'] as List).cast<double>(), isFire: false);
+      if (!inside) continue;
+      if (bestPerson == null ||
+          (d['confidence'] as double) > (bestPerson['confidence'] as double)) {
+        bestPerson = d;
+      }
+    }
+    final personInZone = bestPerson != null;
+    // Non-null copies (Dart won't promote bestPerson through personInZone).
+    final double bestPersonConf =
+        bestPerson == null ? 0.0 : (bestPerson['confidence'] as double);
+    final List<double> bestPersonBox = bestPerson == null
+        ? personBbox
+        : (bestPerson['bbox'] as List).cast<double>();
+    if (personDetections.isNotEmpty && !personInZone) {
+      _logOutsideZone('person');
+    }
+
     // ── Person branch: one alert per incident ─────────────────────────
-    final personShouldAlert = personConfirmed ||
+    // (If the person model is unavailable there is no box to test against
+    // the zone, so the optional motion-only fallback can't be zone-filtered.)
+    final personShouldAlert = personInZone ||
         (fallbackToMotionOnlyIfYoloUnavailable && !_isPersonModelReady && isPersonMotion);
 
     if (personShouldAlert) {
@@ -549,8 +595,9 @@ class HomeModeService {
       final sinceLastAlert = now.difference(_lastPersonAlertTime).inSeconds;
 
       if (!_personAlertTriggered || sinceLastAlert >= PERSON_REALERT_SECONDS) {
-        if (personConfirmed) {
-          print('🚨🚨🚨 PERSON CONFIRMED (confidence ${personConfidence.toStringAsFixed(2)})! 🚨🚨🚨');
+        if (personInZone) {
+          print('🚨🚨🚨 PERSON CONFIRMED${zones.isActive ? ' IN ZONE' : ''} '
+              '(confidence ${bestPersonConf.toStringAsFixed(2)})! 🚨🚨🚨');
         } else {
           print('🚨 Motion-only fallback person alert (model unavailable) — less confident.');
         }
@@ -560,9 +607,9 @@ class HomeModeService {
         onObjectsDetected?.call([
           {
             'label': 'person',
-            'confidence': personConfirmed ? personConfidence : 0.0,
-            'bbox': personBbox,
-            'confirmedByModel': personConfirmed,
+            'confidence': bestPersonConf,
+            'bbox': bestPersonBox,
+            'confirmedByModel': personInZone,
             'category': 'intrusion',
           }
         ]);
@@ -578,11 +625,19 @@ class HomeModeService {
     // _evaluateFireVerification once the double check passes.
     if (_kFireDetectionEnabled && _fireDetectionEnabled) {
       if (!_fireVerifyActive) {
-        final canStart = fireDetections.isNotEmpty &&
+        // Only a fire INSIDE the zone may start the double check, so a flame
+        // elsewhere in view doesn't even cost the extra inference.
+        final firesInZone = fireDetections
+            .where((d) => zones.isInside((d['bbox'] as List).cast<double>(), isFire: true))
+            .toList();
+        if (fireDetections.isNotEmpty && firesInZone.isEmpty) {
+          _logOutsideZone('fire');
+        }
+        final canStart = firesInZone.isNotEmpty &&
             now.difference(_lastFireAlertTime).inSeconds >= FIRE_REALERT_SECONDS &&
             now.difference(_lastFireRejectedTime).inSeconds >= _kFireRejectCooldownSeconds;
         if (canStart) {
-          _startFireVerification(fireDetections.first);
+          _startFireVerification(firesInZone.first);
         }
       } else if (fireRan) {
         _recordFireVerificationFrame(fireDetections, fireFlicker);
@@ -594,6 +649,14 @@ class HomeModeService {
       onMotionDetected?.call(_isMotionDetected);
     }
 
+  }
+
+  /// Logs "detected but outside the zone" at most every 5s so it can't spam.
+  void _logOutsideZone(String what) {
+    final now = DateTime.now();
+    if (now.difference(_lastOutsideZoneLog).inSeconds < 5) return;
+    _lastOutsideZoneLog = now;
+    print('🙈 $what detected OUTSIDE the detection zone — ignored, no alert.');
   }
 
   // ── Fire double-check ──────────────────────────────────────────────────
@@ -634,10 +697,9 @@ class HomeModeService {
     for (final d in fireDetections) {
       final bbox = (d['bbox'] as List).cast<double>();
       final drift = _centerDistance(candidate, bbox);
-      if (drift <= _kFireVerifyMaxCenterDrift) {
+      if (drift <= _kFireVerifyMaxCenterDrift && (match == null || drift < matchDrift)) {
         match = d;
         matchDrift = drift;
-        break;
       }
     }
 
@@ -649,14 +711,16 @@ class HomeModeService {
       _fireVerifyHits++;
       _fireVerifyConfidences.add(match['confidence'] as double);
       _fireLatestBbox = (match['bbox'] as List).cast<double>();
-      if (flicker >= 0) {
+      // Use THIS box's own flicker (several fires can be in view).
+      final matchFlicker = (match['flicker'] as num?)?.toDouble() ?? flicker;
+      if (matchFlicker >= 0) {
         _fireFlickerMeasured++;
-        if (flicker >= _kFireMinFlicker) _fireFlickerPassed++;
+        if (matchFlicker >= _kFireMinFlicker) _fireFlickerPassed++;
       }
       print('🔎 [FireVerify] frame: fire re-detected '
           '(conf=${(match['confidence'] as double).toStringAsFixed(2)}, '
           'drift=${matchDrift.toStringAsFixed(2)}, '
-          'flicker=${flicker < 0 ? 'n/a' : flicker.toStringAsFixed(1)}) '
+          'flicker=${matchFlicker < 0 ? 'n/a' : matchFlicker.toStringAsFixed(1)}) '
           'hits=$_fireVerifyHits/$_kFireVerifyRequiredHits');
     }
 
@@ -700,7 +764,8 @@ class HomeModeService {
       }
     }
 
-    final verified = persistenceOk && flickerOk;
+    final insideZone = ZoneService.instance.isInside(_fireLatestBbox, isFire: true);
+    final verified = persistenceOk && flickerOk && insideZone;
     final confidences = List<double>.from(_fireVerifyConfidences);
     final avgConfidence = confidences.isEmpty
         ? 0.0
@@ -736,7 +801,9 @@ class HomeModeService {
               : (timedOut
                   ? 'only $hits/$_kFireVerifyRequiredHits confirmations in the window'
                   : 'not enough confirmations'))
-          : 'region did not flicker like a flame ($flickerNote)';
+          : (!flickerOk
+              ? 'region did not flicker like a flame ($flickerNote)'
+              : 'the fire is outside the detection zone');
       print('✅ [FireVerify] candidate REJECTED as a likely false alarm — $reason. '
           'No alert sent.');
       _lastFireRejectedTime = DateTime.now();
@@ -1021,6 +1088,7 @@ class _MotionDetectorWorker {
       double personConfidence = 0.0;
       List<double> personBbox = const [0.0, 0.0, 1.0, 1.0];
       List<Map<String, dynamic>> fireDetections = const [];
+      List<Map<String, dynamic>> personDetections = const [];
       bool fireRan = false;
       double fireFlicker = -1.0;
 
@@ -1077,6 +1145,13 @@ class _MotionDetectorWorker {
               personConfirmed = true;
               personConfidence = results.first.confidence;
               personBbox = results.first.bbox;
+              personDetections = results
+                  .map((d) => {
+                        'label': d.label,
+                        'confidence': d.confidence,
+                        'bbox': d.bbox,
+                      })
+                  .toList();
             }
           }
 
@@ -1092,26 +1167,31 @@ class _MotionDetectorWorker {
               confidenceThreshold: fireConfidenceThreshold,
             );
             fireRan = true;
-            fireDetections = results
-                .map((d) => {
-                      'label': d.label,
-                      'confidence': d.confidence,
-                      'bbox': d.bbox,
-                    })
-                .toList();
-
-            // Flicker: how much did the detected region's brightness change
-            // since the previous frame the fire model ran on? Static red/orange
-            // objects score ~0 (sensor noise only); real flames fluctuate.
-            if (results.isNotEmpty) {
-              fireFlicker = _measureFlicker(
-                results.first.bbox,
+            // Flicker, measured PER box: how much did that region's brightness
+            // change since the previous frame the fire model ran on? Static
+            // red/orange objects score ~0 (sensor noise only); real flames
+            // fluctuate. Per-box so the main side can use the flicker of the
+            // exact fire it is tracking.
+            final withFlicker = <Map<String, dynamic>>[];
+            for (final d in results) {
+              final f = _measureFlicker(
+                d.bbox,
                 currentYPlane,
                 width,
                 height,
                 yRowStride,
                 yPixelStride,
               );
+              withFlicker.add({
+                'label': d.label,
+                'confidence': d.confidence,
+                'bbox': d.bbox,
+                'flicker': f,
+              });
+            }
+            fireDetections = withFlicker;
+            if (withFlicker.isNotEmpty) {
+              fireFlicker = withFlicker.first['flicker'] as double;
             }
 
             // Remember this frame for the next comparison.
@@ -1139,6 +1219,7 @@ class _MotionDetectorWorker {
           'personConfirmed': personConfirmed,
           'personConfidence': personConfidence,
           'personBbox': personBbox,
+          'personDetections': personDetections,
           'fireDetections': fireDetections,
           'fireRan': fireRan,
           'fireFlicker': fireFlicker,
@@ -1280,11 +1361,10 @@ class _MotionDetectorWorker {
   }
 
   /// Runs one model against the shared prepared input and returns every
-  /// class (from [classIndices]) whose best-scoring anchor clears
-  /// [confidenceThreshold]. Only decodes the single best anchor per class —
-  /// sufficient for a yes/no "is this present" gate per class. Drawing
-  /// every detected instance (not just gating one alert per class) would
-  /// need proper multi-box NMS on top of this.
+  /// detection (best first) of the classes in [classIndices] whose score
+  /// clears [confidenceThreshold], after non-maximum suppression. Returning
+  /// ALL of them — not just the top scorer — is what lets the detection-zone
+  /// check judge each person/fire individually.
   List<_Detection> _runModel(
     String modelKind,
     Interpreter interpreter,
@@ -1324,40 +1404,86 @@ class _MotionDetectorWorker {
 
     for (final classIdx in classIndices) {
       final row = channels[4 + classIdx] as List;
-      double bestScore = 0.0;
-      int bestAnchor = -1;
+
+      // Every anchor above the threshold (normally only a handful), best first.
+      final scored = <MapEntry<int, double>>[];
       for (int a = 0; a < _kNumAnchors; a++) {
         final score = (row[a] as num).toDouble();
-        if (score > bestScore) {
-          bestScore = score;
-          bestAnchor = a;
-        }
+        if (score >= confidenceThreshold) scored.add(MapEntry(a, score));
       }
+      if (scored.isEmpty) continue;
+      scored.sort((x, y) => y.value.compareTo(x.value));
 
-      if (bestAnchor < 0 || bestScore < confidenceThreshold) continue;
+      final kept = <_Detection>[];
+      int examined = 0;
+      for (final entry in scored) {
+        if (kept.length >= _kMaxDetectionsPerClass || examined >= _kMaxCandidatesExamined) {
+          break;
+        }
+        examined++;
+        final a = entry.key;
 
-      final cx = (channels[0][bestAnchor] as num).toDouble();
-      final cy = (channels[1][bestAnchor] as num).toDouble();
-      final w = (channels[2][bestAnchor] as num).toDouble();
-      final h = (channels[3][bestAnchor] as num).toDouble();
+        double cx = (channels[0][a] as num).toDouble();
+        double cy = (channels[1][a] as num).toDouble();
+        double w = (channels[2][a] as num).toDouble();
+        double h = (channels[3][a] as num).toDouble();
 
-      final x1 = ((cx - w / 2) - lb.padX) / lb.scale;
-      final y1 = ((cy - h / 2) - lb.padY) / lb.scale;
-      final x2 = ((cx + w / 2) - lb.padX) / lb.scale;
-      final y2 = ((cy + h / 2) - lb.padY) / lb.scale;
+        // Box units depend on how the model was exported: Ultralytics'
+        // TFLite/LiteRT exports tend to emit coordinates normalized to 0-1,
+        // other exports use pixels of the 640x640 input. A pixel-space box
+        // whose every value is <= 2 would be a 2px object, so that range is
+        // unambiguous — scale it up. (Matters for zones: a mis-scaled box
+        // would land in the wrong place.)
+        if (cx <= 2.0 && cy <= 2.0 && w <= 2.0 && h <= 2.0) {
+          cx *= _kInputSize;
+          cy *= _kInputSize;
+          w *= _kInputSize;
+          h *= _kInputSize;
+        }
 
-      results.add(_Detection(
-        classNames[classIdx] ?? 'class_$classIdx',
-        bestScore,
-        [
-          (x1 / lb.origWidth).clamp(0.0, 1.0),
-          (y1 / lb.origHeight).clamp(0.0, 1.0),
-          (x2 / lb.origWidth).clamp(0.0, 1.0),
-          (y2 / lb.origHeight).clamp(0.0, 1.0),
-        ],
-      ));
+        final x1 = ((cx - w / 2) - lb.padX) / lb.scale;
+        final y1 = ((cy - h / 2) - lb.padY) / lb.scale;
+        final x2 = ((cx + w / 2) - lb.padX) / lb.scale;
+        final y2 = ((cy + h / 2) - lb.padY) / lb.scale;
+
+        final box = <double>[
+          (x1 / lb.origWidth).clamp(0.0, 1.0).toDouble(),
+          (y1 / lb.origHeight).clamp(0.0, 1.0).toDouble(),
+          (x2 / lb.origWidth).clamp(0.0, 1.0).toDouble(),
+          (y2 / lb.origHeight).clamp(0.0, 1.0).toDouble(),
+        ];
+
+        // Non-maximum suppression: skip boxes that mostly repeat one we kept.
+        bool duplicate = false;
+        for (final k in kept) {
+          if (_iou(k.bbox, box) > _kNmsIou) {
+            duplicate = true;
+            break;
+          }
+        }
+        if (duplicate) continue;
+
+        kept.add(_Detection(classNames[classIdx] ?? 'class_$classIdx', entry.value, box));
+      }
+      results.addAll(kept);
     }
 
     return results;
+  }
+
+  /// Intersection-over-union of two [x1,y1,x2,y2] boxes.
+  double _iou(List<double> a, List<double> b) {
+    final ix1 = max(a[0], b[0]);
+    final iy1 = max(a[1], b[1]);
+    final ix2 = min(a[2], b[2]);
+    final iy2 = min(a[3], b[3]);
+    final iw = ix2 - ix1;
+    final ih = iy2 - iy1;
+    if (iw <= 0 || ih <= 0) return 0.0;
+    final inter = iw * ih;
+    final areaA = (a[2] - a[0]) * (a[3] - a[1]);
+    final areaB = (b[2] - b[0]) * (b[3] - b[1]);
+    final union = areaA + areaB - inter;
+    return union <= 0 ? 0.0 : inter / union;
   }
 }
