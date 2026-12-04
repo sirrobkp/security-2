@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/zone_service.dart';
+import 'tv_focusable.dart';
+
+export 'tv_focusable.dart';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Detection-zone UI. Built for touch AND for a TV remote:
@@ -25,90 +28,11 @@ class ZoneColors {
   static const Color surface = Color(0xFF0D1117);
 }
 
-/// TVs and tablets get bigger controls and text.
-bool zoneIsLargeScreen(BuildContext context) {
-  final s = MediaQuery.of(context).size;
-  return s.width >= 900 || s.shortestSide >= 600;
-}
+/// Kept as an alias so existing call sites in this file don't change.
+bool zoneIsLargeScreen(BuildContext context) => isLargeScreen(context);
 
-// ── Focusable building block ─────────────────────────────────────────────
-
-class TvFocusable extends StatefulWidget {
-  const TvFocusable({
-    super.key,
-    required this.builder,
-    required this.onActivate,
-    this.autofocus = false,
-    this.focusNode,
-    this.borderRadius = 14,
-    this.enabled = true,
-  });
-
-  final Widget Function(BuildContext context, bool focused) builder;
-  final VoidCallback? onActivate;
-  final bool autofocus;
-  final FocusNode? focusNode;
-  final double borderRadius;
-  final bool enabled;
-
-  @override
-  State<TvFocusable> createState() => _TvFocusableState();
-}
-
-class _TvFocusableState extends State<TvFocusable> {
-  bool _focused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = widget.enabled && widget.onActivate != null;
-    return FocusableActionDetector(
-      enabled: enabled,
-      autofocus: widget.autofocus,
-      focusNode: widget.focusNode,
-      mouseCursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
-      onShowFocusHighlight: (value) {
-        if (mounted) setState(() => _focused = value);
-      },
-      actions: <Type, Action<Intent>>{
-        ActivateIntent: CallbackAction<ActivateIntent>(
-          onInvoke: (_) {
-            widget.onActivate?.call();
-            return null;
-          },
-        ),
-      },
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: enabled ? widget.onActivate : null,
-        child: AnimatedScale(
-          scale: _focused ? 1.06 : 1.0,
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOut,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(widget.borderRadius),
-              border: Border.all(
-                color: _focused ? Colors.white : Colors.transparent,
-                width: 2.5,
-              ),
-              boxShadow: _focused
-                  ? [
-                      BoxShadow(
-                        color: ZoneColors.accent.withOpacity(0.55),
-                        blurRadius: 18,
-                        spreadRadius: 1,
-                      ),
-                    ]
-                  : const [],
-            ),
-            child: widget.builder(context, _focused),
-          ),
-        ),
-      ),
-    );
-  }
-}
+// TvFocusable now lives in tv_focusable.dart (shared with the settings and
+// plan screens) and is re-exported below so existing imports keep working.
 
 enum ZoneButtonStyle { primary, secondary, danger, ghost }
 

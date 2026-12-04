@@ -1,8 +1,19 @@
+/// IMPORTANT: Firestore stores a subscription's tier as this enum's INDEX
+/// (see toJson/fromJson), so the order below must NEVER change and values
+/// must never be inserted or removed — that would silently change what every
+/// existing subscription means. Plans are therefore repurposed in place:
+///
+///   free        - 1 camera, free forever
+///   basic       - LEGACY. No longer sold; kept only so old records still load.
+///   pro         - the PHONE plan:   1 camera,  50,000 TZS / month
+///   enterprise  - the DESKTOP plan: 4 cameras, 150,000 TZS / month
+///
+/// (The enum names are historical; users only ever see the display names.)
 enum SubscriptionTier {
-  free,      // 1 camera - Free forever
-  basic,     // 1 camera - 10,000 TZS
-  pro,       // 4 cameras - 3,000 TZS/month (this is the "Premium" plan shown on the Upgrade screen)
-  enterprise, // 8 cameras - 100,000 TZS
+  free,
+  basic,
+  pro,
+  enterprise,
 }
 
 class SubscriptionModel {
@@ -16,20 +27,27 @@ class SubscriptionModel {
   final String status;
   final String paymentMethod;
 
-  // NOTE: these MUST stay in sync with the plan cards shown in upgrade_screen.dart.
-  // The Upgrade screen currently only sells SubscriptionTier.pro ("Premium") at 3,000 TZS.
+  /// The only paid plans the app sells, in the order they're shown.
+  /// The Upgrade screen and the plan-picker both build their cards from this
+  /// list and from the maps below, so prices live in exactly one place.
+  static const List<SubscriptionTier> sellablePlans = [
+    SubscriptionTier.pro, // Phone
+    SubscriptionTier.enterprise, // Desktop
+  ];
+
+  // Prices in TZS per month. `basic` is a legacy tier that is no longer sold.
   static const Map<SubscriptionTier, double> tierPrices = {
     SubscriptionTier.free: 0,
-    SubscriptionTier.basic: 10000,
-    SubscriptionTier.pro: 3000,
-    SubscriptionTier.enterprise: 100000,
+    SubscriptionTier.basic: 10000, // legacy, not sold
+    SubscriptionTier.pro: 50000, // Phone
+    SubscriptionTier.enterprise: 150000, // Desktop
   };
 
   static const Map<SubscriptionTier, int> tierCameraLimits = {
     SubscriptionTier.free: 1,
-    SubscriptionTier.basic: 1,
-    SubscriptionTier.pro: 4,
-    SubscriptionTier.enterprise: 8,
+    SubscriptionTier.basic: 1, // legacy, not sold
+    SubscriptionTier.pro: 1, // Phone: a single camera
+    SubscriptionTier.enterprise: 4, // Desktop: up to 4 cameras
   };
 
   static const Map<SubscriptionTier, bool> tierWhatsAppEnabled = {
@@ -42,8 +60,8 @@ class SubscriptionModel {
   static const Map<SubscriptionTier, bool> tierMultiCameraSupport = {
     SubscriptionTier.free: false,
     SubscriptionTier.basic: false,
-    SubscriptionTier.pro: true,
-    SubscriptionTier.enterprise: true,
+    SubscriptionTier.pro: false, // Phone: single camera
+    SubscriptionTier.enterprise: true, // Desktop: multi-camera
   };
 
   static const Map<SubscriptionTier, Duration> tierDuration = {
@@ -128,18 +146,39 @@ class SubscriptionModel {
 
   bool get isMultiCameraSupported => tierMultiCameraSupport[tier] ?? false;
 
-  String get displayName {
+  String get displayName => nameOf(tier);
+
+  /// The name users see for a tier.
+  static String nameOf(SubscriptionTier tier) {
     switch (tier) {
       case SubscriptionTier.free:
         return 'Free';
       case SubscriptionTier.basic:
-        return 'Basic';
+        return 'Basic'; // legacy
       case SubscriptionTier.pro:
-        return 'Pro';
+        return 'Phone';
       case SubscriptionTier.enterprise:
-        return 'Enterprise';
+        return 'Desktop';
     }
   }
+
+  /// 50000 -> "50,000" (no intl dependency needed).
+  static String formatAmount(double amount) {
+    final digits = amount.round().toString();
+    final out = StringBuffer();
+    for (int i = 0; i < digits.length; i++) {
+      if (i > 0 && (digits.length - i) % 3 == 0) out.write(',');
+      out.write(digits[i]);
+    }
+    return out.toString();
+  }
+
+  /// "50,000" for a tier — what the plan cards show after "TZS".
+  static String priceLabelOf(SubscriptionTier tier) =>
+      formatAmount(tierPrices[tier] ?? 0);
+
+  /// How many cameras a tier allows.
+  static int camerasOf(SubscriptionTier tier) => tierCameraLimits[tier] ?? 1;
 
   String get displayPrice {
     if (amount == 0) return 'Free';

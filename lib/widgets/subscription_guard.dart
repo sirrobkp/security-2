@@ -4,6 +4,7 @@ import '../providers/auth_provider.dart';
 import '../providers/subscription_provider.dart';
 import '../providers/loader_provider.dart';
 import '../models/subscription_model.dart';
+import 'tv_focusable.dart';
 import 'firebase_loader.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -336,7 +337,7 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
                           ),
                           SizedBox(height: 4),
                           Text(
-                            'Start with the Free plan or upgrade to Premium',
+                            'Start with the Free plan or choose a paid plan',
                             style: TextStyle(
                               color: Colors.white70,
                               fontSize: 14,
@@ -379,32 +380,46 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
                       ),
                       const SizedBox(height: 16),
 
-                      // PAID PLAN
-                      _buildNewPlanCard(
-                        title: 'Premium',
-                        price: '3,000',
-                        subtitle: 'per month',
-                        cameraCount: 4,
-                        features: const [
-                          '4 Camera support',
-                          'WhatsApp alerts',
-                          'AI threat detection',
-                          '30-day alert history',
-                          'Multi-camera motion detection',
-                          'Priority support',
-                        ],
-                        color: const Color(0xFF7C3AED),
-                        icon: LucideIcons.zap,
-                        isPopular: true,
-                        isFree: false,
-                        onSelect: () => _handleSubscription(
-                          context,
-                          authProvider,
-                          subProvider,
-                          SubscriptionTier.pro,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
+                      // PAID PLANS — built from SubscriptionModel so the prices
+                      // and camera limits live in exactly one place.
+                      ...SubscriptionModel.sellablePlans.expand((tier) {
+                        final isDesktop = tier == SubscriptionTier.enterprise;
+                        final cameras = SubscriptionModel.camerasOf(tier);
+                        final name = SubscriptionModel.nameOf(tier);
+                        return [
+                          _buildNewPlanCard(
+                            title: name,
+                            price: SubscriptionModel.priceLabelOf(tier),
+                            subtitle: 'per month',
+                            cameraCount: cameras,
+                            features: [
+                              cameras == 1 ? '1 Camera' : '$cameras Camera support',
+                              'WhatsApp alerts',
+                              'AI threat detection',
+                              '30-day alert history',
+                              if (cameras > 1) 'Multi-camera motion detection',
+                              'Priority support',
+                            ],
+                            color: isDesktop
+                                ? const Color(0xFF0EA5E9)
+                                : const Color(0xFF7C3AED),
+                            icon: isDesktop ? Icons.desktop_windows : Icons.smartphone,
+                            // Highlighted so both paid plans stand out, but no
+                            // "POPULAR" badge: neither is claimed as the popular one.
+                            isPopular: true,
+                            showBadge: false,
+                            isFree: false,
+                            actionLabel: 'Get the $name plan',
+                            onSelect: () => _handleSubscription(
+                              context,
+                              authProvider,
+                              subProvider,
+                              tier,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                        ];
+                      }),
 
                       // Feature comparison note
                       Container(
@@ -428,7 +443,7 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    'WhatsApp alerts are only available on the Premium plan.',
+                                    'WhatsApp alerts are included in both paid plans. Multi-camera support (up to 4 cameras) is on the Desktop plan.',
                                     style: TextStyle(
                                       color: Colors.white.withOpacity(0.4),
                                       fontSize: 12,
@@ -462,10 +477,13 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
     required VoidCallback onSelect,
     bool isPopular = false,
     bool isFree = false,
+    String actionLabel = 'Select Plan',
+    bool showBadge = true,
   }) {
-    return GestureDetector(
-      onTap: onSelect,
-      child: AnimatedContainer(
+    return TvFocusable(
+      onActivate: onSelect,
+      borderRadius: 22,
+      builder: (context, focused) => AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.all(16),
@@ -532,7 +550,7 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
                               fontWeight: FontWeight.w800,
                             ),
                           ),
-                          if (isPopular) ...[
+                          if (isPopular && showBadge) ...[
                             const SizedBox(width: 8),
                             Container(
                               padding: const EdgeInsets.symmetric(
@@ -709,11 +727,7 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
               ),
               child: Center(
                 child: Text(
-                  isFree
-                      ? 'Get Started Free'
-                      : isPopular
-                          ? 'Upgrade to Premium'
-                          : 'Select Plan',
+                  isFree ? 'Get Started Free' : actionLabel,
                   style: TextStyle(
                     color: isFree || isPopular
                         ? Colors.white
@@ -812,7 +826,7 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
     if (success && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('${tier.toString().split('.').last} subscription activated!'),
+          content: Text('${SubscriptionModel.nameOf(tier)} plan activated!'),
           backgroundColor: const Color(0xFF22c55e),
           behavior: SnackBarBehavior.floating,
           duration: const Duration(seconds: 2),

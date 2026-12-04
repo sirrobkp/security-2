@@ -61,6 +61,9 @@ class AppState extends ChangeNotifier {
   bool get sosEnabled => _sosEnabled;
 
   AppState() {
+    // Pocket detection is off app-wide (see StreetModeService.pocketDetectionSupported).
+    // Settings are not restored from storage, so this default always applies.
+    _securitySettings.pocketDetectionEnabled = false;
     _loadSettings();
     _loadFromFirestore();
     loadAlertHistory();
@@ -387,10 +390,11 @@ class AppState extends ChangeNotifier {
   }
 
   void setPocketDetection(bool enabled) {
-    _securitySettings.pocketDetectionEnabled = enabled;
+    // Pocket detection is switched off app-wide; ignore requests to enable it.
+    _securitySettings.pocketDetectionEnabled = false;
     _saveSecuritySettings();
     notifyListeners();
-    print('📱 Pocket detection set to: $enabled');
+    print('📱 Pocket detection stays OFF (requested: $enabled)');
   }
 
   void setSoundAlarm(bool enabled) {

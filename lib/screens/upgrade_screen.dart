@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../providers/auth_provider.dart';
 import '../providers/subscription_provider.dart';
 import '../models/subscription_model.dart';
-import '../config/bank_config.dart';
+import '../widgets/tv_focusable.dart';
 
 class UpgradeScreen extends StatefulWidget {
   const UpgradeScreen({super.key});
@@ -64,7 +63,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                           ),
                           SizedBox(height: 4),
                           Text(
-                            'Get more features with Premium',
+                            'Choose the plan for your device',
                             style: TextStyle(
                               color: Colors.white70,
                               fontSize: 14,
@@ -239,30 +238,10 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                               onSelect: () => _handleDowngradeFree(context),
                             ),
 
-                          // PAID PLAN
-                          _buildUpgradePlanCard(
-                            title: 'Premium',
-                            price: '3,000',
-                            subtitle: 'per month',
-                            cameraCount: 4,
-                            features: const [
-                              '4 Camera support',
-                              'WhatsApp alerts',
-                              'AI threat detection',
-                              '30-day alert history',
-                              'Multi-camera motion detection',
-                              'Priority support',
-                            ],
-                            color: currentTier == SubscriptionTier.pro
-                                ? const Color(0xFF22c55e)
-                                : const Color(0xFF7C3AED),
-                            icon: LucideIcons.zap,
-                            isPopular: true,
-                            isFree: false,
-                            isCurrent: currentTier == SubscriptionTier.pro,
-                            onSelect: currentTier == SubscriptionTier.pro
-                                ? null
-                                : () => _handleUpgrade(context),
+                          // PAID PLANS — built from SubscriptionModel so the
+                          // prices and camera limits live in exactly one place.
+                          ...SubscriptionModel.sellablePlans.map(
+                            (tier) => _buildPaidPlanCard(context, tier, currentTier),
                           ),
 
                           const SizedBox(height: 16),
@@ -289,7 +268,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
-                                        'WhatsApp alerts and multi-camera support are only available on the Premium plan.',
+                                        'WhatsApp alerts are included in both paid plans. Multi-camera support (up to 4 cameras) is on the Desktop plan.',
                                         style: TextStyle(
                                           color: Colors.white.withOpacity(0.4),
                                           fontSize: 12,
@@ -367,6 +346,45 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
     );
   }
 
+  /// One paid plan card, built entirely from SubscriptionModel.
+  Widget _buildPaidPlanCard(
+    BuildContext context,
+    SubscriptionTier tier,
+    SubscriptionTier? currentTier,
+  ) {
+    final isDesktop = tier == SubscriptionTier.enterprise;
+    final cameras = SubscriptionModel.camerasOf(tier);
+    final isCurrent = currentTier == tier;
+    final name = SubscriptionModel.nameOf(tier);
+
+    return _buildUpgradePlanCard(
+      title: name,
+      price: SubscriptionModel.priceLabelOf(tier),
+      subtitle: 'per month',
+      cameraCount: cameras,
+      features: [
+        cameras == 1 ? '1 Camera' : '$cameras Camera support',
+        'WhatsApp alerts',
+        'AI threat detection',
+        '30-day alert history',
+        if (cameras > 1) 'Multi-camera motion detection',
+        'Priority support',
+      ],
+      color: isCurrent
+          ? const Color(0xFF22c55e)
+          : (isDesktop ? const Color(0xFF0EA5E9) : const Color(0xFF7C3AED)),
+      icon: isDesktop ? Icons.desktop_windows : Icons.smartphone,
+      // Highlighted so both paid plans stand out, but no "POPULAR" badge:
+      // neither plan is being claimed as the popular one.
+      isPopular: true,
+      showBadge: false,
+      isFree: false,
+      isCurrent: isCurrent,
+      actionLabel: 'Get the $name plan',
+      onSelect: isCurrent ? null : () => _handleUpgrade(context, tier),
+    );
+  }
+
   Widget _buildUpgradePlanCard({
     required String title,
     required String price,
@@ -379,6 +397,8 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
     bool isPopular = false,
     bool isFree = false,
     bool isCurrent = false,
+    String actionLabel = 'Upgrade',
+    bool showBadge = true,
   }) {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -465,7 +485,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                             fontWeight: FontWeight.w800,
                           ),
                         ),
-                        if (isPopular) ...[
+                        if (isPopular && showBadge) ...[
                           const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(
@@ -638,9 +658,9 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
           const SizedBox(height: 12),
           // Action button
           if (!isCurrent && onSelect != null)
-            GestureDetector(
-              onTap: onSelect,
-              child: Container(
+            TvFocusable(
+              onActivate: onSelect,
+              builder: (context, focused) => Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 decoration: BoxDecoration(
@@ -655,7 +675,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                 ),
                 child: Center(
                   child: Text(
-                    isFree ? 'Downgrade to Free' : 'Upgrade to Premium',
+                    isFree ? 'Downgrade to Free' : actionLabel,
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 13,
@@ -692,45 +712,50 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
     );
   }
 
-  Future<void> _handleUpgrade(BuildContext context) async {
+  Future<void> _handleUpgrade(BuildContext context, SubscriptionTier tier) async {
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     final subProvider = Provider.of<SubscriptionProvider>(context, listen: false);
 
     if (!context.mounted) return;
 
-    // Show the bank transfer details first — the Premium plan (TZS 3,000)
-    // is paid manually via bank transfer, then activated remotely by an
-    // admin once the payment is confirmed (see the Admin mini app).
-    final confirmed = await showDialog<bool>(
-      context: context,
-      barrierDismissible: true,
-      builder: (context) => BankPaymentDialog(
-        tier: SubscriptionTier.pro,
-      ),
-    );
+    // showDialog(
+    //   context: context,
+    //   barrierDismissible: false,
+    //   builder: (context) => const Center(
+    //     child: CircularProgressIndicator(
+    //       color: Color(0xFF3b82f6),
+    //     ),
+    //   ),
+    // );
 
-    if (confirmed != true || !context.mounted) return;
-
-    final reference =
-        'REF-${authProvider.currentUser!.uid.substring(0, 6).toUpperCase()}-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}';
-
-    final success = await subProvider.submitPaymentRequest(
+    final success = await subProvider.processPayment(
       authProvider: authProvider,
-      tier: SubscriptionTier.pro,
-      reference: reference,
+      tier: tier,
+      paymentMethod: 'simulation',
     );
 
-    if (!context.mounted) return;
+    if (context.mounted) Navigator.pop(context);
 
-    if (success) {
-      showDialog(
-        context: context,
-        builder: (context) => _PaymentSubmittedDialog(reference: reference),
-      );
-    } else {
+    if (success && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(subProvider.errorMessage ?? 'Could not submit payment request'),
+          content: Text('Successfully upgraded to the ${SubscriptionModel.nameOf(tier)} plan!'),
+          backgroundColor: const Color(0xFF22c55e),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+
+      await Future.delayed(const Duration(seconds: 1));
+
+      if (context.mounted) {
+        await subProvider.loadSubscription(authProvider.currentUser!.uid);
+        setState(() {});
+      }
+    } else if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(subProvider.errorMessage ?? 'Upgrade failed'),
           backgroundColor: const Color(0xFFef4444),
           behavior: SnackBarBehavior.floating,
         ),
@@ -787,290 +812,5 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
         ),
       );
     }
-  }
-}
-
-/// Dialog shown right when a user taps to buy a paid plan — shows the bank
-/// account to transfer to, with tap-to-copy fields, and a final "I've Paid"
-/// confirmation that submits a pending request for admin approval.
-class BankPaymentDialog extends StatelessWidget {
-  final SubscriptionTier tier;
-
-  const BankPaymentDialog({super.key, required this.tier});
-
-  void _copy(BuildContext context, String label, String value) {
-    Clipboard.setData(ClipboardData(text: value));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$label copied'),
-        backgroundColor: const Color(0xFF3b82f6),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 1),
-      ),
-    );
-  }
-
-  Widget _row(BuildContext context, {required String label, required String value}) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.04),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white.withOpacity(0.08)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 11),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          GestureDetector(
-            onTap: () => _copy(context, label, value),
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: const Color(0xFF3b82f6).withOpacity(0.15),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Icon(LucideIcons.copy, size: 16, color: Color(0xFF60a5fa)),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final amount = SubscriptionModel.tierPrices[tier] ?? 0;
-
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF111827), Color(0xFF0a0e1a)],
-          ),
-          border: Border.all(color: Colors.white.withOpacity(0.08)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF7C3AED).withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(LucideIcons.landmark, color: Color(0xFF7C3AED), size: 20),
-                ),
-                const SizedBox(width: 12),
-                const Expanded(
-                  child: Text(
-                    'Bank Transfer Details',
-                    style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800),
-                  ),
-                ),
-                GestureDetector(
-                  onTap: () => Navigator.pop(context, false),
-                  child: Icon(LucideIcons.x, color: Colors.white.withOpacity(0.4), size: 20),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              decoration: BoxDecoration(
-                color: const Color(0xFF7C3AED).withOpacity(0.12),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFF7C3AED).withOpacity(0.3)),
-              ),
-              child: Column(
-                children: [
-                  Text(
-                    'Amount to send',
-                    style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 12),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'TZS ${amount.toStringAsFixed(0)}',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 26,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            _row(context, label: 'Bank Name', value: BankConfig.bankName),
-            _row(context, label: 'Account Name', value: BankConfig.accountName),
-            _row(context, label: 'Account Number', value: BankConfig.accountNumber),
-            _row(context, label: 'Branch', value: BankConfig.branch),
-            _row(context, label: 'Swift Code', value: BankConfig.swiftCode),
-            const SizedBox(height: 4),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.03),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(LucideIcons.info, size: 14, color: Colors.white.withOpacity(0.4)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      BankConfig.instructions,
-                      style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 11.5, height: 1.4),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                Expanded(
-                  child: GestureDetector(
-                    onTap: () => Navigator.pop(context, false),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 13),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.06),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Center(
-                        child: Text('Cancel', style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w600)),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  flex: 2,
-                  child: GestureDetector(
-                    onTap: () => Navigator.pop(context, true),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(vertical: 13),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(colors: [Color(0xFF7C3AED), Color(0xFF6D28D9)]),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Center(
-                        child: Text("I've Paid",
-                            style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PaymentSubmittedDialog extends StatelessWidget {
-  final String reference;
-  const _PaymentSubmittedDialog({required this.reference});
-
-  @override
-  Widget build(BuildContext context) {
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20),
-      child: Container(
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
-          color: const Color(0xFF111827),
-          border: Border.all(color: Colors.white.withOpacity(0.08)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFF22c55e).withOpacity(0.15),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(LucideIcons.clock, color: Color(0xFF4ade80), size: 28),
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              'Payment Submitted',
-              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'We\'ll activate your Premium plan as soon as your bank transfer is confirmed.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white.withOpacity(0.6), fontSize: 13, height: 1.4),
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.05),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                'Ref: $reference',
-                style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600),
-              ),
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: GestureDetector(
-                onTap: () => Navigator.pop(context),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 13),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF3b82f6),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Center(
-                    child: Text('Got it', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700)),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }

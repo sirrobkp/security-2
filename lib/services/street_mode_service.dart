@@ -11,6 +11,13 @@ import 'package:path_provider/path_provider.dart';
 import 'package:proximity_sensor/proximity_sensor.dart';
 
 class StreetModeService {
+  /// Pocket detection is switched OFF app-wide. While this is false the
+  /// proximity sensor is never started, the alarm is never auto-muted for being
+  /// "in a pocket", and the "phone taken out of pocket" theft alert cannot fire.
+  /// It is the single source of truth: even if old saved settings or another
+  /// caller asks for pocket detection, setPocketDetectionEnabled() overrides it.
+  static const bool pocketDetectionSupported = false;
+
   // Sensors
   StreamSubscription<AccelerometerEvent>? _accelerometerSubscription;
   StreamSubscription<int>? _proximitySubscription;
@@ -27,7 +34,7 @@ class StreetModeService {
   
   // Alarm mute state
   bool _isAlarmMuted = false;
-  bool _pocketDetectionEnabled = true;
+  bool _pocketDetectionEnabled = false; // off by default (see pocketDetectionSupported)
   bool _wasManuallyMuted = false;
   bool _volumeListenerActive = false;
   
@@ -88,6 +95,7 @@ class StreetModeService {
 
   // FIX: Dynamic hardware binding loop. Attaches a live native listener when active.
   void _startProximityListener() {
+    if (!pocketDetectionSupported) return; // feature is off app-wide
     if (_proximitySubscription != null) return;
 
     print('📡 Activating Native Proximity Sensor hardware channel...');
@@ -217,6 +225,10 @@ class StreetModeService {
   }
   
   void testTheftDetection() {
+    if (!pocketDetectionSupported) {
+      print('🧪 Theft test ignored: pocket detection is switched off.');
+      return;
+    }
     print('🧪 MANUAL THEFT TEST - Simulating phone removal from pocket');
     _wasInPocket = true;
     _checkTheftDetection();
@@ -226,17 +238,28 @@ class StreetModeService {
   
   // FIX: Dynamic UI switch binding entry point. Switches native engine channels dynamically.
   void setPocketDetectionEnabled(bool enabled) {
-    _pocketDetectionEnabled = enabled;
-    print('📱 Pocket detection ${enabled ? "enabled" : "disabled"}');
-    
-    if (enabled) {
+    final effective = pocketDetectionSupported && enabled;
+    _pocketDetectionEnabled = effective;
+    print('📱 Pocket detection ${effective ? "enabled" : "disabled"}');
+
+    if (effective) {
       _startProximityListener();
-    } else {
-      _stopProximityListener();
-      _isInPocket = false;
-      _wasInPocket = false;
-      onPocketStateChanged?.call(false);
+      return;
     }
+
+    _stopProximityListener();
+    final wasInPocket = _isInPocket;
+    _isInPocket = false;
+    _wasInPocket = false;
+
+    // The alarm may have been auto-muted because the phone was "in a pocket".
+    // With the feature off it must not stay muted by that rule (a deliberate
+    // manual mute with the volume buttons is left alone).
+    if (!_wasManuallyMuted) _setAlarmMuted(false);
+
+    // Only announce a change if there was one: the listener re-plays the alarm
+    // when told the phone left a pocket while a threat is active.
+    if (wasInPocket) onPocketStateChanged?.call(false);
   }
   
   void setAudioAnalysisEnabled(bool enabled) {
