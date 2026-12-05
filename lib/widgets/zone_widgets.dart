@@ -108,14 +108,14 @@ class ZoneButton extends StatelessWidget {
         borderRadius: 14,
         builder: (context, focused) {
           return Container(
-            height: large ? 56 : 46,
+            height: large ? 56 : 42,
             padding: EdgeInsets.symmetric(horizontal: large ? 22 : 16),
             decoration: deco,
             child: Row(
               mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(icon, size: large ? 24 : 20, color: fg),
+                Icon(icon, size: large ? 24 : 18, color: fg),
                 SizedBox(width: large ? 10 : 8),
                 Flexible(
                   child: Text(
@@ -123,8 +123,8 @@ class ZoneButton extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: fg,
-                      fontSize: large ? 17 : 14,
-                      fontWeight: FontWeight.w700,
+                      fontSize: large ? 17 : 13,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
@@ -860,14 +860,14 @@ class _HintPill extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, color: ZoneColors.accent, size: large ? 26 : 20),
+          Icon(icon, color: ZoneColors.accent, size: large ? 26 : 18),
           SizedBox(width: large ? 12 : 8),
           Flexible(
             child: Text(
               text,
               style: TextStyle(
                 color: Colors.white,
-                fontSize: large ? 17 : 13,
+                fontSize: large ? 17 : 12,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -948,14 +948,14 @@ class ZoneBar extends StatelessWidget {
         final header = Row(
           children: [
             Container(
-              width: large ? 52 : 44,
-              height: large ? 52 : 44,
+              width: large ? 52 : 40,
+              height: large ? 52 : 40,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: accent.withOpacity(0.15),
                 border: Border.all(color: accent.withOpacity(0.45)),
               ),
-              child: Icon(Icons.crop_free, color: accent, size: large ? 26 : 22),
+              child: Icon(Icons.crop_free, color: accent, size: large ? 26 : 20),
             ),
             SizedBox(width: large ? 16 : 12),
             Expanded(
@@ -966,8 +966,8 @@ class ZoneBar extends StatelessWidget {
                     title,
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: large ? 18 : 15,
-                      fontWeight: FontWeight.w700,
+                      fontSize: large ? 18 : 14,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -975,7 +975,7 @@ class ZoneBar extends StatelessWidget {
                     subtitle,
                     style: TextStyle(
                       color: Colors.white.withOpacity(0.55),
-                      fontSize: large ? 14 : 12,
+                      fontSize: large ? 14 : 11.5,
                       height: 1.3,
                     ),
                   ),
@@ -1075,15 +1075,15 @@ class ZoneEditorToolbar extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.gesture, color: ZoneColors.accent, size: large ? 28 : 22),
+                Icon(Icons.gesture, color: ZoneColors.accent, size: large ? 28 : 20),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     'Draw your detection zone',
                     style: TextStyle(
                       color: Colors.white,
-                      fontSize: large ? 20 : 16,
-                      fontWeight: FontWeight.w800,
+                      fontSize: large ? 20 : 15,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
@@ -1095,7 +1095,7 @@ class ZoneEditorToolbar extends StatelessWidget {
               _hint(c),
               style: TextStyle(
                 color: Colors.white.withOpacity(0.65),
-                fontSize: large ? 15 : 12.5,
+                fontSize: large ? 15 : 12,
                 height: 1.35,
               ),
             ),
@@ -1148,7 +1148,7 @@ class ZoneEditorToolbar extends StatelessWidget {
                   'Walk through the view to test. Boxes in the wrong place? Change Mapping.',
                   style: TextStyle(
                     color: Colors.white.withOpacity(0.4),
-                    fontSize: large ? 13 : 11,
+                    fontSize: large ? 13 : 10.5,
                   ),
                 ),
               ],
@@ -1227,7 +1227,7 @@ class _CountChip extends StatelessWidget {
       ),
       child: Text(
         '$count ${count == 1 ? 'corner' : 'corners'}',
-        style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w700),
+        style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w600),
       ),
     );
   }
@@ -1258,7 +1258,7 @@ class _LegendDot extends StatelessWidget {
           text,
           style: TextStyle(
             color: Colors.white.withOpacity(0.75),
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: FontWeight.w600,
           ),
         ),

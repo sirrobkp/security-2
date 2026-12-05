@@ -20,6 +20,22 @@ bool isLargeScreen(BuildContext context) {
 double tvTextScale(BuildContext context) =>
     MediaQuery.of(context).size.width >= 900 ? 1.2 : 1.0;
 
+/// Makes text larger on TV/large screens ONLY, and builds on top of the user's
+/// own system font size. On phones it returns [child] untouched, so the text
+/// keeps following the phone's font-size setting exactly like every other screen.
+/// (Replacing the scale with a fixed number would make this screen's text differ
+/// from the rest of the app whenever the system font size isn't the default.)
+Widget tvTextScaled(BuildContext context, Widget child) {
+  final extra = tvTextScale(context);
+  if (extra == 1.0) return child;
+  final mq = MediaQuery.of(context);
+  final base = mq.textScaler.scale(1.0);
+  return MediaQuery(
+    data: mq.copyWith(textScaler: TextScaler.linear(base * extra)),
+    child: child,
+  );
+}
+
 /// Horizontal padding that keeps a settings-style column readable instead of
 /// stretching edge to edge across a 1080p/4K screen.
 double tvHorizontalPadding(BuildContext context, {double maxContentWidth = 1000}) {

@@ -105,11 +105,9 @@ class _SettingsTabState extends State<SettingsTab> {
       builder: (context, appState, detectionProvider, subscriptionProvider, child) {
         // TV / large screens: bigger text for 10-foot viewing and a centred,
         // readable column instead of controls stretched across the screen.
-        return MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            textScaler: TextScaler.linear(tvTextScale(context)),
-          ),
-          child: SingleChildScrollView(
+        return tvTextScaled(
+          context,
+          SingleChildScrollView(
           padding: EdgeInsets.symmetric(
             horizontal: tvHorizontalPadding(context),
             vertical: 20,
@@ -128,6 +126,8 @@ class _SettingsTabState extends State<SettingsTab> {
               ),
               const SizedBox(height: 24),
 
+              // Hidden while Street Mode is switched off (see AppState.streetModeAvailable).
+              if (AppState.streetModeAvailable) ...[
               // Security Mode Selection
               _buildSection(
                 icon: Icons.security,
@@ -154,6 +154,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 ),
               ),
               const SizedBox(height: 20),
+              ],
 
               // Home Mode Settings
               if (appState.isHomeMode) ...[
@@ -188,7 +189,7 @@ class _SettingsTabState extends State<SettingsTab> {
               ],
 
               // Street Mode Settings - WITH TOGGLES ADDED BACK
-              if (appState.isStreetMode) ...[
+              if (AppState.streetModeAvailable && appState.isStreetMode) ...[
                 _buildSection(
                   icon: LucideIcons.radar,
                   iconColor: const Color(0xFFf97316),

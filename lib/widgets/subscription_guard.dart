@@ -365,7 +365,6 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
                         features: const [
                           '1 Camera support',
                           'Motion-activated detection',
-                          'Street mode sensors',
                           'Basic security features',
                         ],
                         color: const Color(0xFF00D4FF),

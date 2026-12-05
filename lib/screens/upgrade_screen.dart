@@ -227,7 +227,6 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                               features: const [
                                 '1 Camera support',
                                 'Motion-activated detection',
-                                'Street mode sensors',
                                 'Basic security features',
                               ],
                               color: const Color(0xFF22c55e),

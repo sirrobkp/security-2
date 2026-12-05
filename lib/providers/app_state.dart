@@ -10,6 +10,12 @@ import '../models/security_settings.dart';
 import '../services/alert_storage_service.dart';
 
 class AppState extends ChangeNotifier {
+  /// Street Mode is switched OFF app-wide: it is hidden in Settings AND the app is
+  /// pinned to Home mode. Pinning matters: camera detection only runs in Home mode,
+  /// so someone who had previously saved Street Mode (with the option now hidden)
+  /// would otherwise be stuck with detection silently off and no way back.
+  static const bool streetModeAvailable = false;
+
   final FirebaseFirestore _firestore = FirebaseFirestore.instanceFor(
     app: Firebase.app(),
     databaseId: 'nixx',
@@ -64,6 +70,10 @@ class AppState extends ChangeNotifier {
     // Pocket detection is off app-wide (see StreetModeService.pocketDetectionSupported).
     // Settings are not restored from storage, so this default always applies.
     _securitySettings.pocketDetectionEnabled = false;
+    if (!streetModeAvailable) {
+      _securitySettings.homeModeEnabled = true;
+      _securitySettings.streetModeEnabled = false;
+    }
     _loadSettings();
     _loadFromFirestore();
     loadAlertHistory();
@@ -158,7 +168,7 @@ class AppState extends ChangeNotifier {
           // Load other settings
           _videoSource = data['videoSource']?.toString() ?? 'camera';
           _uploadedVideoPath = data['uploadedVideoPath']?.toString();
-          _isHomeMode = data['isHomeMode'] ?? true;
+          _isHomeMode = streetModeAvailable ? (data['isHomeMode'] ?? true) : true;
           _isStreetMode = !_isHomeMode;
           _sosEnabled = data['sosEnabled'] ?? true;
           
@@ -210,7 +220,7 @@ class AppState extends ChangeNotifier {
     _rtspUrl = prefs.getString('rtsp_url') ?? '';
     _videoSource = prefs.getString('video_source') ?? 'camera';
     _uploadedVideoPath = prefs.getString('uploaded_video_path');
-    _isHomeMode = prefs.getBool('is_home_mode') ?? true;
+    _isHomeMode = streetModeAvailable ? (prefs.getBool('is_home_mode') ?? true) : true;
     _isStreetMode = !_isHomeMode;
     _sosEnabled = prefs.getBool('sos_enabled') ?? true;
     notifyListeners();
@@ -348,6 +358,7 @@ class AppState extends ChangeNotifier {
   }
 
   void setHomeMode(bool enabled) {
+    if (!streetModeAvailable) enabled = true; // Street Mode is off: always Home
     _isHomeMode = enabled;
     _isStreetMode = !enabled;
     _securitySettings.homeModeEnabled = enabled;
@@ -360,6 +371,7 @@ class AppState extends ChangeNotifier {
   }
 
   void setStreetMode(bool enabled) {
+    if (!streetModeAvailable) enabled = false; // Street Mode is off: stay in Home
     _isStreetMode = enabled;
     _isHomeMode = !enabled;
     _securitySettings.streetModeEnabled = enabled;

@@ -147,12 +147,13 @@ class _CameraViewState extends State<CameraView> with TickerProviderStateMixin {
                       controller: widget.zoneEditor!,
                     ),
 
-                  // LIVE Badge (Top Left)
-                  Positioned(
-                    top: 12,
-                    left: 12,
-                    child: _buildLiveBadge(),
-                  ),
+                  // LIVE Badge (Top Left) — hidden while drawing a zone (less distracting)
+                  if (widget.zoneEditor == null)
+                    Positioned(
+                      top: 12,
+                      left: 12,
+                      child: _buildLiveBadge(),
+                    ),
 
                   // Camera Info Badge (Top Right)
                   Positioned(
@@ -161,19 +162,21 @@ class _CameraViewState extends State<CameraView> with TickerProviderStateMixin {
                     child: _buildCameraInfoBadge(),
                   ),
 
-                  // Timestamp (Bottom Left)
-                  Positioned(
-                    bottom: 12,
-                    left: 12,
-                    child: _buildTimestamp(),
-                  ),
+                  // Timestamp (Bottom Left) — hidden while drawing a zone
+                  if (widget.zoneEditor == null)
+                    Positioned(
+                      bottom: 12,
+                      left: 12,
+                      child: _buildTimestamp(),
+                    ),
 
-                  // Status Icons (Bottom Right)
-                  Positioned(
-                    bottom: 12,
-                    right: 12,
-                    child: _buildStatusIcons(),
-                  ),
+                  // Status Icons (Bottom Right) — person/fire detection toggles, hidden while drawing a zone
+                  if (widget.zoneEditor == null)
+                    Positioned(
+                      bottom: 12,
+                      right: 12,
+                      child: _buildStatusIcons(),
+                    ),
 
                   // Threat Detection Overlay
                   if (widget.threatDetected) _buildThreatOverlay(),
