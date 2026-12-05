@@ -174,11 +174,11 @@ class _SettingsTabState extends State<SettingsTab> {
                           detectionProvider.setMotionThreshold(value);
                         },
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 8),
                       _buildToggle('Motion Detection', 'Detect person movement',
                         appState.detectionSettings['motion'] ?? true,
                         () => detectionProvider.toggleDetectionSetting('motion')),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 8),
                       _buildToggle('Fire Detection', 'Detect fire in camera view',
                         appState.detectionSettings['fire'] ?? true,
                         () => detectionProvider.toggleDetectionSetting('fire')),
@@ -233,7 +233,7 @@ class _SettingsTabState extends State<SettingsTab> {
 
               // Alert Settings
               _buildSection(
-                icon: Icons.notifications,
+                icon: LucideIcons.bell,
                 iconColor: const Color(0xFFef4444),
                 title: 'Alert Settings',
                 child: Column(
@@ -241,7 +241,7 @@ class _SettingsTabState extends State<SettingsTab> {
                     _buildToggle('Sound Alarm', 'Play loud alarm when camera detects a threat',
                       appState.securitySettings.soundAlarmEnabled,
                       () => appState.setSoundAlarm(!appState.securitySettings.soundAlarmEnabled)),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 8),
                     _buildToggle('Twilio WhatsApp', 'Send camera detection alerts via WhatsApp',
                       appState.securitySettings.twilioEnabled,
                       () => appState.setTwilioEnabled(!appState.securitySettings.twilioEnabled)),
@@ -545,22 +545,22 @@ class _SettingsTabState extends State<SettingsTab> {
               const SizedBox(height: 20),
 
               // Detection Settings
-              _buildSection(
-                icon: Icons.shield_outlined,
-                iconColor: const Color(0xFFa855f7),
-                title: 'Detection Settings',
-                child: Column(
-                  children: [
-                    _buildToggle('Motion Detection', 'Detect person movement',
-                      appState.detectionSettings['motion'] ?? true,
-                      () => detectionProvider.toggleDetectionSetting('motion')),
-                    const SizedBox(height: 16),
-                    _buildToggle('Fire Detection', 'Detect fire in camera view',
-                      appState.detectionSettings['fire'] ?? true,
-                      () => detectionProvider.toggleDetectionSetting('fire')),
-                  ],
-                ),
-              ),
+              // _buildSection(
+              //   icon: Icons.shield_outlined,
+              //   iconColor: const Color(0xFFa855f7),
+              //   title: 'Detection Settings',
+              //   child: Column(
+              //     children: [
+              //       _buildToggle('Motion Detection', 'Detect person movement',
+              //         appState.detectionSettings['motion'] ?? true,
+              //         () => detectionProvider.toggleDetectionSetting('motion')),
+              //       const SizedBox(height: 16),
+              //       _buildToggle('Fire Detection', 'Detect fire in camera view',
+              //         appState.detectionSettings['fire'] ?? true,
+              //         () => detectionProvider.toggleDetectionSetting('fire')),
+              //     ],
+              //   ),
+              // ),
                       ],
                     ),
                     ),
