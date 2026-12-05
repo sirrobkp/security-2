@@ -155,12 +155,13 @@ class _CameraViewState extends State<CameraView> with TickerProviderStateMixin {
                       child: _buildLiveBadge(),
                     ),
 
-                  // Camera Info Badge (Top Right)
-                  Positioned(
-                    top: 12,
-                    right: 12,
-                    child: _buildCameraInfoBadge(),
-                  ),
+                  // Camera Info Badge (Top Right) - hidden while drawing a zone (less distracting)
+                  if (widget.zoneEditor == null)
+                    Positioned(
+                      top: 12,
+                      right: 12,
+                      child: _buildCameraInfoBadge(),
+                    ),
 
                   // Timestamp (Bottom Left) — hidden while drawing a zone
                   if (widget.zoneEditor == null)
@@ -219,7 +220,7 @@ class _CameraViewState extends State<CameraView> with TickerProviderStateMixin {
       color: const Color(0xFF0D1117),
       child: const Center(
         child: Icon(
-          Icons.videocam_off,
+          LucideIcons.videoOff,
           color: Colors.white24,
           size: 48,
         ),

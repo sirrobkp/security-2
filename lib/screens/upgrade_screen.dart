@@ -372,7 +372,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
       color: isCurrent
           ? const Color(0xFF22c55e)
           : (isDesktop ? const Color(0xFF0EA5E9) : const Color(0xFF7C3AED)),
-      icon: isDesktop ? Icons.desktop_windows : Icons.smartphone,
+      icon: isDesktop ? LucideIcons.crown : LucideIcons.zap,
       // Highlighted so both paid plans stand out, but no "POPULAR" badge:
       // neither plan is being claimed as the popular one.
       isPopular: true,
