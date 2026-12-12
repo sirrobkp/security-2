@@ -164,16 +164,16 @@ class _SettingsTabState extends State<SettingsTab> {
                   title: 'Home Mode Settings',
                   child: Column(
                     children: [
-                      _buildSliderSetting(
-                        title: 'Motion Sensitivity',
-                        description: 'Higher values require more movement to trigger',
-                        value: appState.securitySettings.motionThreshold,
-                        min: 10, max: 50,
-                        onChanged: (value) {
-                          appState.setMotionThreshold(value);
-                          detectionProvider.setMotionThreshold(value);
-                        },
-                      ),
+                      // _buildSliderSetting(
+                      //   title: 'Motion Sensitivity',
+                      //   description: 'Higher values require more movement to trigger',
+                      //   value: appState.securitySettings.motionThreshold,
+                      //   min: 10, max: 50,
+                      //   onChanged: (value) {
+                      //     appState.setMotionThreshold(value);
+                      //     detectionProvider.setMotionThreshold(value);
+                      //   },
+                      // ),
                       const SizedBox(height: 8),
                       _buildToggle('Motion Detection', 'Detect person movement',
                         appState.detectionSettings['motion'] ?? true,
