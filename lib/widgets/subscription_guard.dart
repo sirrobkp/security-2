@@ -4,7 +4,10 @@ import '../providers/auth_provider.dart';
 import '../providers/subscription_provider.dart';
 import '../providers/loader_provider.dart';
 import '../models/subscription_model.dart';
+import 'package:flutter/services.dart';
 import 'tv_focusable.dart';
+import 'payment_instructions_screen.dart';
+import '../config/payment_config.dart';
 import 'firebase_loader.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -67,6 +70,32 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
         _hasError = true;
         _errorMessage = e.toString();
       });
+    }
+  }
+
+  SubscriptionProvider? _watchedProvider;
+  bool _watching = false;
+  bool _checking = false;
+
+  @override
+  void dispose() {
+    _watchedProvider?.stopWatching();
+    super.dispose();
+  }
+
+  /// While the app is locked, listen for the admin activating the account so
+  /// the screen unlocks by itself; stop listening once it unlocks.
+  void _syncWatcher(AuthProvider auth, SubscriptionProvider sub, bool locked) {
+    final uid = auth.currentUser?.uid;
+    if (locked && uid != null && !_watching) {
+      _watching = true;
+      _watchedProvider = sub;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _watching) sub.startWatching(uid);
+      });
+    } else if (!locked && _watching) {
+      _watching = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) => sub.stopWatching());
     }
   }
 
@@ -182,7 +211,14 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
           return _buildAuthRequired(context);
         }
 
-        if (widget.requiresSubscription && !subProvider.hasActiveSubscription) {
+        final locked = widget.requiresSubscription && !subProvider.hasActiveSubscription;
+        _syncWatcher(authProvider, subProvider, locked);
+
+        if (locked) {
+          // The user reported a payment and is waiting for the admin to confirm it.
+          if (subProvider.pendingRequest != null) {
+            return _buildAwaitingConfirmation(context, authProvider, subProvider);
+          }
           return _buildPlanSelection(context, authProvider, subProvider);
         }
 
@@ -284,7 +320,7 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
     );
   }
 
-  // PLAN SELECTION - Free vs Paid
+  // PLAN SELECTION - a paid plan is required
   Widget _buildPlanSelection(
     BuildContext context,
     AuthProvider authProvider,
@@ -337,7 +373,7 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
                           ),
                           SizedBox(height: 4),
                           Text(
-                            'Start with the Free plan or choose a paid plan',
+                            'A paid plan is required to use the app',
                             style: TextStyle(
                               color: Colors.white70,
                               fontSize: 14,
@@ -345,39 +381,26 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
                           ),
                         ],
                       ),
-                    ),
-                  ],
-                ),
-              ),
+                      ),
+                      TextButton(
+                        onPressed: () => Provider.of<AuthProvider>(context, listen: false).signOut(),
+                        child: const Text('Sign Out', style: TextStyle(color: Color(0xFF60a5fa), fontSize: 13)),
+                      ),
+                      ],
+                      ),
+                      ),
 
-              // Plans List
+                      // Plans List
               Expanded(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.all(20),
                   child: Column(
                     children: [
-                      // FREE PLAN
-                      _buildNewPlanCard(
-                        title: 'Free',
-                        price: '0',
-                        subtitle: 'Forever free',
-                        cameraCount: 1,
-                        features: const [
-                          '1 Camera support',
-                          'Motion-activated detection',
-                          'Basic security features',
-                        ],
-                        color: const Color(0xFF00D4FF),
-                        icon: LucideIcons.shield,
-                        isPopular: false,
-                        isFree: true,
-                        onSelect: () => _handleFreePlan(
-                          context,
-                          authProvider,
-                          subProvider,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
+                      // A rejected payment is explained before the plans
+                      if (subProvider.rejectedRequest != null) ...[
+                        _buildRejectedNotice(subProvider.rejectedRequest!),
+                        const SizedBox(height: 16),
+                      ],
 
                       // PAID PLANS — built from SubscriptionModel so the prices
                       // and camera limits live in exactly one place.
@@ -409,12 +432,7 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
                             showBadge: false,
                             isFree: false,
                             actionLabel: 'Get the $name plan',
-                            onSelect: () => _handleSubscription(
-                              context,
-                              authProvider,
-                              subProvider,
-                              tier,
-                            ),
+                            onSelect: () => _openPayment(context, tier),
                           ),
                           const SizedBox(height: 16),
                         ];
@@ -726,7 +744,7 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
               ),
               child: Center(
                 child: Text(
-                  isFree ? 'Get Started Free' : actionLabel,
+                  actionLabel,
                   style: TextStyle(
                     color: isFree || isPopular
                         ? Colors.white
@@ -743,110 +761,218 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
     );
   }
 
-  Future<void> _handleFreePlan(
+  // ── Payment flow ─────────────────────────────────────────────────────────
+
+  /// Opens the bank-details + "I've paid" screen for a plan. Nothing is
+  /// activated here: an admin confirms the payment and activates the account.
+  Future<void> _openPayment(
     BuildContext context,
-    AuthProvider authProvider,
-    SubscriptionProvider subProvider,
-  ) async {
-    if (!context.mounted) return;
-    
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => const Center(
-        child: CircularProgressIndicator(
-          color: Color(0xFF3b82f6),
+    SubscriptionTier tier, {
+    bool alreadySubmitted = false,
+  }) async {
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => PaymentInstructionsScreen(
+          tier: tier,
+          alreadySubmitted: alreadySubmitted,
         ),
       ),
     );
+    // On return the Consumer rebuilds from the provider: a reported payment
+    // switches this screen to "waiting for confirmation".
+  }
 
-    final success = await subProvider.processPayment(
-      authProvider: authProvider,
-      tier: SubscriptionTier.free,
-      paymentMethod: 'free',
-    );
-
-    if (context.mounted) Navigator.pop(context);
-
-    if (success && context.mounted) {
+  Future<void> _checkStatus(AuthProvider authProvider, SubscriptionProvider subProvider) async {
+    final uid = authProvider.currentUser?.uid;
+    if (uid == null || _checking) return;
+    setState(() => _checking = true);
+    await subProvider.loadSubscription(uid);
+    await subProvider.loadLatestRequest(uid);
+    if (!mounted) return;
+    setState(() => _checking = false);
+    if (!subProvider.hasActiveSubscription) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Free plan activated!'),
-          backgroundColor: Color(0xFF22c55e),
-          behavior: SnackBarBehavior.floating,
-          duration: Duration(seconds: 2),
-        ),
-      );
-      
-      await Future.delayed(const Duration(seconds: 1));
-      
-      if (context.mounted) {
-        await subProvider.loadSubscription(authProvider.currentUser!.uid);
-        setState(() {});
-      }
-      
-    } else if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(subProvider.errorMessage ?? 'Failed to activate free plan'),
-          backgroundColor: const Color(0xFFef4444),
+          content: Text('Not confirmed yet. The app unlocks as soon as your payment is confirmed.'),
           behavior: SnackBarBehavior.floating,
         ),
       );
     }
   }
 
-  Future<void> _handleSubscription(
+  Widget _buildRejectedNotice(PaymentRequestModel request) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFef4444).withOpacity(0.12),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFef4444).withOpacity(0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Your last payment could not be confirmed',
+            style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Reference ${request.reference}. Please check the payment details and try again'
+            '${PaymentConfig.supportContact.isEmpty ? '.' : ', or contact ${PaymentConfig.supportContact}.'}',
+            style: TextStyle(color: Colors.white.withOpacity(0.75), fontSize: 12, height: 1.4),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Shown after the user reports a payment, until the admin activates the account.
+  Widget _buildAwaitingConfirmation(
     BuildContext context,
     AuthProvider authProvider,
     SubscriptionProvider subProvider,
-    SubscriptionTier tier,
-  ) async {
-    if (!context.mounted) return;
-    
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => const Center(
-        child: CircularProgressIndicator(
-          color: Color(0xFF3b82f6),
+  ) {
+    final request = subProvider.pendingRequest!;
+    final name = SubscriptionModel.nameOf(request.tier);
+    final price = SubscriptionModel.priceLabelOf(request.tier);
+
+    Widget row(String label, String value, {bool copy = false}) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 90,
+                child: Text(label, style: TextStyle(color: Colors.white.withOpacity(0.55), fontSize: 12)),
+              ),
+              Expanded(
+                child: Text(
+                  value,
+                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+              ),
+              if (copy)
+                TvFocusable(
+                  onActivate: () async {
+                    await Clipboard.setData(ClipboardData(text: value));
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Reference copied'),
+                        duration: Duration(seconds: 1),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  },
+                  borderRadius: 10,
+                  builder: (context, focused) => Container(
+                    padding: const EdgeInsets.all(6),
+                    child: const Icon(Icons.copy_rounded, color: Colors.white70, size: 16),
+                  ),
+                ),
+            ],
+          ),
+        );
+
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF0a0e1a), Color(0xFF111827), Color(0xFF1e3a8a)],
+          ),
+        ),
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 84,
+                        height: 84,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: const Color(0xFFf59e0b).withOpacity(0.15),
+                          border: Border.all(color: const Color(0xFFf59e0b).withOpacity(0.5)),
+                        ),
+                        child: const Icon(Icons.hourglass_top_rounded, color: Color(0xFFfbbf24), size: 38),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    const Text(
+                      'Waiting for payment confirmation',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'We have your payment notice for the $name plan. Your account is activated '
+                      'as soon as the payment is confirmed. This screen updates by itself.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white.withOpacity(0.65), fontSize: 13, height: 1.45),
+                    ),
+                    const SizedBox(height: 20),
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.05),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: Colors.white.withOpacity(0.1)),
+                      ),
+                      child: Column(
+                        children: [
+                          row('Plan', '$name'),
+                          row('Amount', 'TZS $price'),
+                          row('Reference', request.reference, copy: true),
+                        ],
+                      ),
+                    ),
+                    if (PaymentConfig.supportContact.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'Questions? ${PaymentConfig.supportContact}',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 12),
+                      ),
+                    ],
+                    const SizedBox(height: 20),
+                    PayButton(
+                      label: _checking ? 'Checking…' : 'Check status',
+                      icon: Icons.refresh,
+                      style: PayButtonStyle.primary,
+                      autofocus: true,
+                      onPressed: _checking ? null : () => _checkStatus(authProvider, subProvider),
+                    ),
+                    const SizedBox(height: 10),
+                    PayButton(
+                      label: 'View payment details',
+                      icon: Icons.receipt_long_outlined,
+                      onPressed: () => _openPayment(context, request.tier, alreadySubmitted: true),
+                    ),
+                    const SizedBox(height: 10),
+                    PayButton(
+                      label: 'Choose a different plan',
+                      style: PayButtonStyle.ghost,
+                      onPressed: () => subProvider.cancelPendingRequest(),
+                    ),
+                    const SizedBox(height: 6),
+                    TextButton(
+                      onPressed: () => authProvider.signOut(),
+                      child: const Text('Sign Out', style: TextStyle(color: Color(0xFF60a5fa), fontSize: 14)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
-
-    final success = await subProvider.processPayment(
-      authProvider: authProvider,
-      tier: tier,
-      paymentMethod: 'simulation',
-    );
-
-    if (context.mounted) Navigator.pop(context);
-
-    if (success && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${SubscriptionModel.nameOf(tier)} plan activated!'),
-          backgroundColor: const Color(0xFF22c55e),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 2),
-        ),
-      );
-      
-      await Future.delayed(const Duration(seconds: 1));
-      
-      if (context.mounted) {
-        await subProvider.loadSubscription(authProvider.currentUser!.uid);
-        setState(() {});
-      }
-      
-    } else if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(subProvider.errorMessage ?? 'Payment failed'),
-          backgroundColor: const Color(0xFFef4444),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
   }
 }

@@ -5,6 +5,7 @@ import '../providers/auth_provider.dart';
 import '../providers/subscription_provider.dart';
 import '../models/subscription_model.dart';
 import '../widgets/tv_focusable.dart';
+import '../widgets/payment_instructions_screen.dart';
 
 class UpgradeScreen extends StatefulWidget {
   const UpgradeScreen({super.key});
@@ -76,24 +77,20 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                     Consumer<SubscriptionProvider>(
                       builder: (context, subProvider, _) {
                         final currentTier = subProvider.currentSubscription?.tier;
-                        final tierName = subProvider.currentSubscription?.displayName ?? 'Free';
+                        final tierName = subProvider.currentSubscription?.displayName ?? 'No plan';
                         return Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 12,
                             vertical: 6,
                           ),
                           decoration: BoxDecoration(
-                            color: currentTier == SubscriptionTier.free
-                                ? const Color(0xFF22c55e).withOpacity(0.2)
-                                : const Color(0xFF3b82f6).withOpacity(0.2),
+                            color: const Color(0xFF3b82f6).withOpacity(0.2),
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
-                            currentTier == SubscriptionTier.free ? 'FREE' : tierName.toUpperCase(),
+                            tierName.toUpperCase(),
                             style: TextStyle(
-                              color: currentTier == SubscriptionTier.free
-                                  ? const Color(0xFF4ade80)
-                                  : const Color(0xFF60a5fa),
+                              color: const Color(0xFF60a5fa),
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
                             ),
@@ -112,7 +109,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                   child: Consumer<SubscriptionProvider>(
                     builder: (context, subProvider, _) {
                       final currentTier = subProvider.currentSubscription?.tier;
-                      final currentDisplayName = subProvider.currentSubscription?.displayName ?? 'Free';
+                      final currentDisplayName = subProvider.currentSubscription?.displayName ?? 'No plan';
                       final isWhatsAppEnabled = subProvider.currentSubscription?.isWhatsAppEnabled ?? false;
                       final isMultiCameraSupported = subProvider.currentSubscription?.isMultiCameraSupported ?? false;
 
@@ -132,13 +129,9 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                             child: Row(
                               children: [
                                 Icon(
-                                  currentTier == SubscriptionTier.free
-                                      ? LucideIcons.shield
-                                      : LucideIcons.crown,
+                                  LucideIcons.crown,
                                   size: 24,
-                                  color: currentTier == SubscriptionTier.free
-                                      ? const Color(0xFF4ade80)
-                                      : const Color(0xFFf97316),
+                                  color: const Color(0xFFf97316),
                                 ),
                                 const SizedBox(width: 12),
                                 Expanded(
@@ -169,17 +162,13 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                                     vertical: 6,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: currentTier == SubscriptionTier.free
-                                        ? const Color(0xFF22c55e).withOpacity(0.2)
-                                        : const Color(0xFF3b82f6).withOpacity(0.2),
+                                    color: const Color(0xFF3b82f6).withOpacity(0.2),
                                     borderRadius: BorderRadius.circular(20),
                                   ),
                                   child: Text(
                                     'Active',
                                     style: TextStyle(
-                                      color: currentTier == SubscriptionTier.free
-                                          ? const Color(0xFF4ade80)
-                                          : const Color(0xFF60a5fa),
+                                      color: const Color(0xFF60a5fa),
                                       fontSize: 11,
                                       fontWeight: FontWeight.w600,
                                     ),
@@ -217,27 +206,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                             ),
                           ),
 
-                          // FREE PLAN
-                          if (currentTier != SubscriptionTier.free)
-                            _buildUpgradePlanCard(
-                              title: 'Free',
-                              price: '0',
-                              subtitle: 'Forever free',
-                              cameraCount: 1,
-                              features: const [
-                                '1 Camera support',
-                                'Motion-activated detection',
-                                'Basic security features',
-                              ],
-                              color: const Color(0xFF22c55e),
-                              icon: LucideIcons.shield,
-                              isPopular: false,
-                              isFree: true,
-                              isCurrent: false,
-                              onSelect: () => _handleDowngradeFree(context),
-                            ),
-
-                          // PAID PLANS — built from SubscriptionModel so the
+// PAID PLANS — built from SubscriptionModel so the
                           // prices and camera limits live in exactly one place.
                           ...SubscriptionModel.sellablePlans.map(
                             (tier) => _buildPaidPlanCard(context, tier, currentTier),
@@ -356,7 +325,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
     final isCurrent = currentTier == tier;
     final name = SubscriptionModel.nameOf(tier);
 
-    return _buildUpgradePlanCard(
+    final card = _buildUpgradePlanCard(
       title: name,
       price: SubscriptionModel.priceLabelOf(tier),
       subtitle: 'per month',
@@ -381,8 +350,25 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
       isCurrent: isCurrent,
       actionLabel: 'Get the $name plan',
       onSelect: isCurrent ? null : () => _handleUpgrade(context, tier),
-    );
-  }
+      );
+
+      if (!isCurrent) return card;
+
+      // The current plan can be renewed early. Activation is done by hand, so users
+      // must be able to pay BEFORE their plan lapses or they'd be locked out while
+      // they wait for it.
+      return Column(
+        children: [
+          card,
+          PayButton(
+            label: 'Renew the $name plan',
+            icon: Icons.autorenew,
+            onPressed: () => _handleUpgrade(context, tier),
+          ),
+          const SizedBox(height: 12),
+        ],
+      );
+      }
 
   Widget _buildUpgradePlanCard({
     required String title,
@@ -674,7 +660,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
                 ),
                 child: Center(
                   child: Text(
-                    isFree ? 'Downgrade to Free' : actionLabel,
+                    actionLabel,
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 13,
@@ -711,103 +697,22 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
     );
   }
 
+  /// Choosing a plan opens the bank details. Nothing is activated on the phone:
+  /// an admin confirms the payment and activates the account.
   Future<void> _handleUpgrade(BuildContext context, SubscriptionTier tier) async {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final subProvider = Provider.of<SubscriptionProvider>(context, listen: false);
-
-    if (!context.mounted) return;
-
-    // showDialog(
-    //   context: context,
-    //   barrierDismissible: false,
-    //   builder: (context) => const Center(
-    //     child: CircularProgressIndicator(
-    //       color: Color(0xFF3b82f6),
-    //     ),
-    //   ),
-    // );
-
-    final success = await subProvider.processPayment(
-      authProvider: authProvider,
-      tier: tier,
-      paymentMethod: 'simulation',
+    final submitted = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => PaymentInstructionsScreen(tier: tier)),
     );
-
-    if (context.mounted) Navigator.pop(context);
-
-    if (success && context.mounted) {
+    if (submitted == true && context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Successfully upgraded to the ${SubscriptionModel.nameOf(tier)} plan!'),
+          content: Text(
+            'Payment notice sent. Your ${SubscriptionModel.nameOf(tier)} plan is updated '
+            'once the payment is confirmed.',
+          ),
           backgroundColor: const Color(0xFF22c55e),
           behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 2),
-        ),
-      );
-
-      await Future.delayed(const Duration(seconds: 1));
-
-      if (context.mounted) {
-        await subProvider.loadSubscription(authProvider.currentUser!.uid);
-        setState(() {});
-      }
-    } else if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(subProvider.errorMessage ?? 'Upgrade failed'),
-          backgroundColor: const Color(0xFFef4444),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
-  }
-
-  Future<void> _handleDowngradeFree(BuildContext context) async {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final subProvider = Provider.of<SubscriptionProvider>(context, listen: false);
-
-    if (!context.mounted) return;
-
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => const Center(
-        child: CircularProgressIndicator(
-          color: Color(0xFF3b82f6),
-        ),
-      ),
-    );
-
-    final success = await subProvider.processPayment(
-      authProvider: authProvider,
-      tier: SubscriptionTier.free,
-      paymentMethod: 'free',
-    );
-
-    if (context.mounted) Navigator.pop(context);
-
-    if (success && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Downgraded to Free plan'),
-          backgroundColor: Color(0xFFf97316),
-          behavior: SnackBarBehavior.floating,
-          duration: Duration(seconds: 2),
-        ),
-      );
-
-      await Future.delayed(const Duration(seconds: 1));
-
-      if (context.mounted) {
-        await subProvider.loadSubscription(authProvider.currentUser!.uid);
-        setState(() {});
-      }
-    } else if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(subProvider.errorMessage ?? 'Downgrade failed'),
-          backgroundColor: const Color(0xFFef4444),
-          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 4),
         ),
       );
     }

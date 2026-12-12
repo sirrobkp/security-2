@@ -5,8 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:securevision_flutter/providers/admin_provider.dart';
-import 'package:securevision_flutter/screens/admin_panel_screen.dart';
 import 'package:securevision_flutter/widgets/subscription_guard.dart';
 import 'package:securevision_flutter/widgets/firebase_loader.dart';
 import 'package:securevision_flutter/providers/loader_provider.dart';
@@ -106,7 +104,6 @@ class MyApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => AuthProvider()),
         ChangeNotifierProvider(create: (_) => SubscriptionProvider()),
         ChangeNotifierProvider(create: (_) => LoaderProvider()),
-        ChangeNotifierProvider(create: (_) => AdminProvider()),
       ],
       child: Consumer<DetectionProvider>(
         builder: (context, detectionProvider, child) {
@@ -135,7 +132,6 @@ class MyApp extends StatelessWidget {
               '/forgot-password': (context) => const ForgotPasswordScreen(),
               '/profile': (context) => const ProfileScreen(),
               '/upgrade': (context) => const UpgradeScreen(),
-              '/admin': (context) => const AdminPanelScreen(),
             },
           );
         },

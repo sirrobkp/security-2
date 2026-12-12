@@ -3,7 +3,9 @@
 /// must never be inserted or removed — that would silently change what every
 /// existing subscription means. Plans are therefore repurposed in place:
 ///
-///   free        - 1 camera, free forever
+///   free        - LEGACY. There is no free plan any more: the app is locked
+///                 without an active PAID plan, and an old free record is
+///                 treated as "no plan". Kept only so old records still load.
 ///   basic       - LEGACY. No longer sold; kept only so old records still load.
 ///   pro         - the PHONE plan:   1 camera,  50,000 TZS / month
 ///   enterprise  - the DESKTOP plan: 4 cameras, 150,000 TZS / month
@@ -104,6 +106,7 @@ class SubscriptionModel {
   }
 
   // Create free subscription for new users
+  @Deprecated('There is no free plan any more. New users have no plan until an admin activates a paid one.')
   factory SubscriptionModel.createFree(String userId) {
     return SubscriptionModel.fromTier(
       userId: userId,
