@@ -353,7 +353,7 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
                         borderRadius: BorderRadius.circular(16),
                       ),
                       child: const Icon(
-                        Icons.star,
+                        LucideIcons.star,
                         color: Color(0xFFf97316),
                         size: 24,
                       ),
@@ -425,7 +425,7 @@ class _SubscriptionGuardState extends State<SubscriptionGuard> {
                             color: isDesktop
                                 ? const Color(0xFF0EA5E9)
                                 : const Color(0xFF7C3AED),
-                            icon: isDesktop ? Icons.desktop_windows : Icons.smartphone,
+                            icon: isDesktop ? LucideIcons.crown : LucideIcons.zap,
                             // Highlighted so both paid plans stand out, but no
                             // "POPULAR" badge: neither is claimed as the popular one.
                             isPopular: true,
