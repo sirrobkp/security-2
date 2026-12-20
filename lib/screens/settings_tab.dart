@@ -8,6 +8,7 @@ import '../providers/detection_provider.dart';
 import '../providers/subscription_provider.dart';
 import '../widgets/phone_number_manager.dart';
 import '../widgets/tv_focusable.dart';
+import '../widgets/onvif_discovery_sheet.dart';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -86,6 +87,133 @@ class _SettingsTabState extends State<SettingsTab> {
     appState.saveRtspConfigs(configs);
     
     print('✅ RTSP configs saved: $configs');
+  }
+
+  // ── ONVIF camera slot ────────────────────────────────────────────────
+
+  /// Opens the discovery sheet and stores the picked camera in slot [index].
+  Future<void> _discoverForSlot(int index) async {
+    // Hosts already used by other slots, so they show as "Added".
+    final used = <String>{};
+    for (int i = 0; i < _rtspControllers.length; i++) {
+      if (i == index) continue;
+      final host = _hostOf(_rtspControllers[i].text);
+      if (host.isNotEmpty) used.add(host);
+    }
+
+    final result = await showOnvifDiscoverySheet(context, alreadyUsedHosts: used);
+    if (result == null || !mounted) return;
+
+    setState(() {
+      _rtspControllers[index].text = result.rtspUrl;
+      // Only replace the name if the user hasn't customised it.
+      final currentName = _cameraNameControllers[index].text.trim();
+      final isDefault = RegExp(r'^Camera \d+$').hasMatch(currentName) || currentName.isEmpty;
+      if (isDefault && result.suggestedName != null) {
+        _cameraNameControllers[index].text = result.suggestedName!;
+      }
+    });
+    await _saveRtspConfigs();
+  }
+
+  void _clearSlot(int index) {
+    setState(() => _rtspControllers[index].clear());
+    _saveRtspConfigs();
+  }
+
+  String _hostOf(String url) {
+    try {
+      return Uri.parse(url).host;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Shows "ip:port/path" without the embedded password.
+  String _displayAddress(String url) {
+    try {
+      final u = Uri.parse(url);
+      return '${u.host}${u.hasPort ? ':${u.port}' : ''}${u.path}';
+    } catch (_) {
+      return url.replaceAll(RegExp(r'//[^@/]*@'), '//');
+    }
+  }
+
+  Widget _buildCameraSlot(int index) {
+    final url = _rtspControllers[index].text.trim();
+    const blue = Color(0xFF3b82f6);
+
+    if (url.isEmpty) {
+      return TvFocusable(
+        onActivate: () => _discoverForSlot(index),
+        borderRadius: 14,
+        builder: (context, focused) => Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          decoration: BoxDecoration(
+            color: blue.withOpacity(0.1),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: blue.withOpacity(0.4)),
+          ),
+          child: const Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(LucideIcons.radar, color: Color(0xFF60a5fa), size: 18),
+              SizedBox(width: 8),
+              Text('Find camera on network',
+                  style: TextStyle(
+                      color: Color(0xFF60a5fa), fontSize: 14, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF22c55e).withOpacity(0.08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF22c55e).withOpacity(0.3)),
+      ),
+      child: Row(
+        children: [
+          const Icon(LucideIcons.circleCheck, color: Color(0xFF22c55e), size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Camera linked',
+                    style: TextStyle(
+                        color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                Text(_displayAddress(url),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 11.5)),
+              ],
+            ),
+          ),
+          TvFocusable(
+            onActivate: () => _discoverForSlot(index),
+            borderRadius: 10,
+            builder: (context, focused) => Padding(
+              padding: const EdgeInsets.all(8),
+              child: Icon(LucideIcons.refreshCw, color: Colors.white.withOpacity(0.7), size: 18),
+            ),
+          ),
+          TvFocusable(
+            onActivate: () => _clearSlot(index),
+            borderRadius: 10,
+            builder: (context, focused) => const Padding(
+              padding: EdgeInsets.all(8),
+              child: Icon(LucideIcons.trash2, color: Color(0xFFf87171), size: 18),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -313,7 +441,7 @@ class _SettingsTabState extends State<SettingsTab> {
                               children: [
                                 Icon(FluentIcons.video_16_filled, color: const Color(0xFF60a5fa), size: 20),
                                 const SizedBox(width: 8),
-                                Text('Configure ${subscriptionProvider.maxAllowedCameras} RTSP Cameras',
+                                Text('Add ${subscriptionProvider.maxAllowedCameras} IP Camera${subscriptionProvider.maxAllowedCameras == 1 ? '' : 's'}',
                                   style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600)),
                               ],
                             ),
@@ -358,18 +486,7 @@ class _SettingsTabState extends State<SettingsTab> {
                                       ],
                                     ),
                                     const SizedBox(height: 8),
-                                    TextField(
-                                      controller: _rtspControllers[index],
-                                      style: const TextStyle(color: Colors.white, fontSize: 13),
-                                      decoration: InputDecoration(
-                                        hintText: 'rtsp://username:password@ip:port/stream',
-                                        hintStyle: TextStyle(color: Colors.white.withOpacity(0.3), fontSize: 12),
-                                        filled: true,
-                                        fillColor: Colors.white.withOpacity(0.05),
-                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                        prefixIcon: Icon(Icons.link, color: const Color(0xFF60a5fa), size: 16),
-                                      ),
-                                    ),
+                                    _buildCameraSlot(index),
                                   ],
                                 ),
                               );
@@ -381,7 +498,7 @@ class _SettingsTabState extends State<SettingsTab> {
                                 children: [
                                   const Icon(Icons.info_outline, color: Color(0xFF60a5fa), size: 16),
                                   const SizedBox(width: 8),
-                                  Expanded(child: Text('Example: rtsp://admin:password@192.168.1.100:554/stream1',
+                                  Expanded(child: Text('Cameras are found automatically. Your phone must be on the same WiFi as the cameras.',
                                     style: TextStyle(color: Colors.white.withOpacity(0.6), fontSize: 11))),
                                 ],
                               ),
@@ -448,7 +565,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 if (!allFilled) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
-                      content: Text('Please enter all RTSP URLs'),
+                      content: Text('Please add a camera to every slot first'),
                       backgroundColor: Color(0xFFef4444),
                     ),
                   );

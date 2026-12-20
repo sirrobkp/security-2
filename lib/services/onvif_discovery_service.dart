@@ -109,9 +109,13 @@ class OnvifDiscoveryService {
     required String password,
   }) async {
     try {
+      // Media calls belong on the camera's Media service address, which is
+      // often different from the device-service address from discovery.
+      final mediaUrl = await _resolveMediaServiceUrl(camera, username, password);
+
       final profilesResp = await http
           .post(
-            Uri.parse(camera.deviceServiceUrl),
+            Uri.parse(mediaUrl),
             headers: {'Content-Type': 'application/soap+xml; charset=utf-8'},
             body: _buildGetProfilesRequest(username, password),
           )
@@ -126,7 +130,7 @@ class OnvifDiscoveryService {
 
       final streamResp = await http
           .post(
-            Uri.parse(camera.deviceServiceUrl),
+            Uri.parse(mediaUrl),
             headers: {'Content-Type': 'application/soap+xml; charset=utf-8'},
             body: _buildGetStreamUriRequest(username, password, token),
           )
@@ -140,10 +144,52 @@ class OnvifDiscoveryService {
 
       // Embed credentials directly in the rtsp:// URL so the existing VLC
       // player (RtspCameraView) needs no changes at all.
-      return rawUri.replace(userInfo: '$username:$password').toString();
+      // Percent-encode so passwords containing @ : / # don't break the URL.
+      return rawUri
+          .replace(
+              userInfo:
+                  '${Uri.encodeComponent(username)}:${Uri.encodeComponent(password)}')
+          .toString();
     } catch (_) {
       return null;
     }
+  }
+
+  /// Asks the device service where the Media service lives. Falls back to the
+  /// device-service address (which works on many cameras) if that fails.
+  Future<String> _resolveMediaServiceUrl(
+    DiscoveredCamera camera,
+    String username,
+    String password,
+  ) async {
+    try {
+      final resp = await http
+          .post(
+            Uri.parse(camera.deviceServiceUrl),
+            headers: {'Content-Type': 'application/soap+xml; charset=utf-8'},
+            body: '''<?xml version="1.0" encoding="UTF-8"?>
+<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">
+  <s:Header>${_wsSecurityHeader(username, password)}</s:Header>
+  <s:Body>
+    <GetCapabilities xmlns="http://www.onvif.org/ver10/device/wsdl">
+      <Category>Media</Category>
+    </GetCapabilities>
+  </s:Body>
+</s:Envelope>''',
+          )
+          .timeout(const Duration(seconds: 4));
+      final doc = xml.XmlDocument.parse(resp.body);
+      final media = doc.descendants
+          .whereType<xml.XmlElement>()
+          .firstWhere((e) => e.name.local == 'Media');
+      final xaddr = media.descendants
+          .whereType<xml.XmlElement>()
+          .firstWhere((e) => e.name.local == 'XAddr')
+          .innerText
+          .trim();
+      if (xaddr.isNotEmpty) return xaddr;
+    } catch (_) {}
+    return camera.deviceServiceUrl;
   }
 
   /// Best-effort device info fetch (manufacturer/model) purely for display
@@ -204,7 +250,9 @@ class OnvifDiscoveryService {
     final xaddrsEl = match.descendants
         .whereType<xml.XmlElement>()
         .firstWhere((e) => e.name.local == 'XAddrs');
-    final xaddrs = xaddrsEl.innerText.trim().split(' ').first;
+    // Cameras can list several addresses (incl. IPv6); prefer a plain IPv4 one.
+    final addrList = xaddrsEl.innerText.trim().split(RegExp(r'\s+'));
+    final xaddrs = addrList.firstWhere((a) => !a.contains('['), orElse: () => addrList.first);
 
     final addressEl = match.descendants
         .whereType<xml.XmlElement>()

@@ -10,8 +10,8 @@ import '../widgets/bottom_nav.dart';
 import '../widgets/subscription_guard.dart';
 import 'monitor_tab.dart';
 import 'alerts_tab.dart';
-import 'settings_tab.dart';
 import 'profile/profile_screen.dart';
+import 'package:securevision_flutter/screens/settings_tab.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
