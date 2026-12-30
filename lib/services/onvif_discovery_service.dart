@@ -111,6 +111,10 @@ class OnvifDiscoveryService {
     try {
       // Media calls belong on the camera's Media service address, which is
       // often different from the device-service address from discovery.
+      // Cameras reject sign-ins whose timestamp is off by more than a few
+      // minutes, and many have wrong clocks — so align to the camera's clock.
+      await _syncClockOffset(camera);
+
       final mediaUrl = await _resolveMediaServiceUrl(camera, username, password);
 
       final profilesResp = await http
@@ -122,10 +126,7 @@ class OnvifDiscoveryService {
           .timeout(const Duration(seconds: 6));
 
       final profilesDoc = xml.XmlDocument.parse(profilesResp.body);
-      final profileEl = profilesDoc.descendants
-          .whereType<xml.XmlElement>()
-          .firstWhere((e) => e.name.local == 'Profiles');
-      final token = profileEl.getAttribute('token');
+      final token = _pickProfileToken(profilesDoc);
       if (token == null) return null;
 
       final streamResp = await http
@@ -140,7 +141,13 @@ class OnvifDiscoveryService {
       final uriEl = streamDoc.descendants
           .whereType<xml.XmlElement>()
           .firstWhere((e) => e.name.local == 'Uri');
-      final rawUri = Uri.parse(uriEl.innerText.trim());
+      var rawUri = Uri.parse(uriEl.innerText.trim());
+
+      // Some cameras report a useless host (0.0.0.0 / localhost) in the stream
+      // URI. We already know the address that answered — use it.
+      if (rawUri.host.isEmpty || rawUri.host == '0.0.0.0' || rawUri.host == '127.0.0.1') {
+        rawUri = rawUri.replace(host: camera.ipAddress);
+      }
 
       // Embed credentials directly in the rtsp:// URL so the existing VLC
       // player (RtspCameraView) needs no changes at all.
@@ -153,6 +160,79 @@ class OnvifDiscoveryService {
     } catch (_) {
       return null;
     }
+  }
+
+  // Difference between the camera's clock and the phone's, applied to the
+  // sign-in timestamp. Set by _syncClockOffset before each connect attempt.
+  Duration _clockOffset = Duration.zero;
+
+  /// Reads the camera's UTC time (GetSystemDateAndTime needs no sign-in) and
+  /// remembers how far it is from the phone's clock.
+  Future<void> _syncClockOffset(DiscoveredCamera camera) async {
+    _clockOffset = Duration.zero;
+    try {
+      final resp = await http
+          .post(
+            Uri.parse(camera.deviceServiceUrl),
+            headers: {'Content-Type': 'application/soap+xml; charset=utf-8'},
+            body: '''<?xml version="1.0" encoding="UTF-8"?>
+<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">
+  <s:Body>
+    <GetSystemDateAndTime xmlns="http://www.onvif.org/ver10/device/wsdl"/>
+  </s:Body>
+</s:Envelope>''',
+          )
+          .timeout(const Duration(seconds: 3));
+      final doc = xml.XmlDocument.parse(resp.body);
+      final utc = doc.descendants
+          .whereType<xml.XmlElement>()
+          .firstWhere((e) => e.name.local == 'UTCDateTime');
+      int part(String tag) => int.parse(utc.descendants
+          .whereType<xml.XmlElement>()
+          .firstWhere((e) => e.name.local == tag)
+          .innerText
+          .trim());
+      final camTime = DateTime.utc(
+        part('Year'), part('Month'), part('Day'),
+        part('Hour'), part('Minute'), part('Second'),
+      );
+      _clockOffset = camTime.difference(DateTime.now().toUtc());
+    } catch (_) {
+      // Unknown — assume clocks agree.
+    }
+  }
+
+  /// Chooses the stream to monitor. Detection decodes every frame, so the
+  /// smallest reasonable stream (sub-stream, width >= 320) is far lighter on
+  /// the phone than the main 1080p/4K one. Falls back to the first profile.
+  String? _pickProfileToken(xml.XmlDocument doc) {
+    final profiles = doc.descendants
+        .whereType<xml.XmlElement>()
+        .where((e) => e.name.local == 'Profiles' && e.getAttribute('token') != null)
+        .toList();
+    if (profiles.isEmpty) return null;
+
+    String? bestToken;
+    int bestArea = 1 << 30;
+    for (final p in profiles) {
+      try {
+        final res = p.descendants
+            .whereType<xml.XmlElement>()
+            .firstWhere((e) => e.name.local == 'Resolution');
+        int dim(String tag) => int.parse(res.descendants
+            .whereType<xml.XmlElement>()
+            .firstWhere((e) => e.name.local == tag)
+            .innerText
+            .trim());
+        final w = dim('Width');
+        final h = dim('Height');
+        if (w >= 320 && w * h < bestArea) {
+          bestArea = w * h;
+          bestToken = p.getAttribute('token');
+        }
+      } catch (_) {}
+    }
+    return bestToken ?? profiles.first.getAttribute('token');
   }
 
   /// Asks the device service where the Media service lives. Falls back to the
@@ -268,7 +348,10 @@ class OnvifDiscoveryService {
 
   String _wsSecurityHeader(String username, String password) {
     final nonce = List<int>.generate(16, (_) => Random.secure().nextInt(256));
-    final created = DateTime.now().toUtc().toIso8601String();
+    // Camera-aligned time, whole seconds ("2026-12-21T00:57:00Z"). Many
+    // cameras reject the microsecond format Dart emits by default.
+    final created =
+        '${DateTime.now().toUtc().add(_clockOffset).toIso8601String().split('.').first}Z';
     final digestInput = <int>[...nonce, ...utf8.encode(created), ...utf8.encode(password)];
     final digest = base64.encode(sha1.convert(digestInput).bytes);
     final nonceB64 = base64.encode(nonce);

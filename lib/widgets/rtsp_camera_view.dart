@@ -45,8 +45,9 @@ class _RtspCameraViewState extends State<RtspCameraView> {
   }
 
   void _startFrameCapture() {
-    // Periodically extract video snapshot frames for background motion detection (~10 fps)
-    _frameTimer = Timer.periodic(const Duration(milliseconds: 100), (_) async {
+    // Periodically extract video snapshots for detection (~3 fps). Each one is
+    // a PNG that must be decoded, so a higher rate only burns battery.
+    _frameTimer = Timer.periodic(const Duration(milliseconds: 300), (_) async {
       if (_isProcessingFrame || !_vlcController.value.isInitialized) return;
       _isProcessingFrame = true;
 

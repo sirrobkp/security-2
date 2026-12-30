@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:camera/camera.dart';
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:image/image.dart' as img;
 import 'package:tflite_flutter/tflite_flutter.dart';
 import 'zone_service.dart';
 
@@ -465,6 +466,32 @@ class HomeModeService {
         'forceFireCheck': _fireVerifyActive,
         'formatGroup': rgbBytes != null ? 'rgb888' : 'gray',
         'rgbBytes': rgbBytes,
+      });
+    }
+    return _isMotionDetected;
+  }
+
+  /// RTSP path: [encodedBytes] is an encoded image (the PNG that VLC's
+  /// takeSnapshot() returns). It is decoded to real RGB inside the worker
+  /// isolate, so both models get color input and the UI thread does no
+  /// image work. Callers already throttle snapshot capture, so the
+  /// every-Nth-frame skip used for the phone camera is not applied here.
+  bool detectMotionFromEncoded(Uint8List encodedBytes) {
+    if (!_motionDetectionEnabled || _isGracePeriodActive) return false;
+
+    if (_isIsolateReady && _isolateSendPort != null) {
+      if (_isolateBusy()) return _isMotionDetected;
+      _frameInFlight = true;
+      _frameSentAt = DateTime.now();
+      _isolateSendPort!.send({
+        'type': 'detect_motion',
+        'formatGroup': 'encoded',
+        'encodedBytes': encodedBytes,
+        'motionThreshold': _motionThreshold,
+        'personConfidenceThreshold': _personConfidenceThreshold,
+        'fireConfidenceThreshold': _fireConfidenceThreshold,
+        'fireDetectionEnabled': _fireDetectionEnabled,
+        'forceFireCheck': _fireVerifyActive,
       });
     }
     return _isMotionDetected;
@@ -1020,14 +1047,29 @@ class _MotionDetectorWorker {
     }
 
     if (type == 'detect_motion') {
-      final currentYPlane = message['yBytes'] as Uint8List;
+      // Encoded frames (RTSP snapshots) are decoded here, off the UI thread,
+      // into a real RGB buffer plus a luma plane for the motion gate.
+      final Uint8List currentYPlane;
+      final int width;
+      final int height;
+      Uint8List? decodedRgb;
+      if (message['formatGroup'] == 'encoded') {
+        final decoded = _decodeEncodedFrame(message['encodedBytes'] as Uint8List);
+        if (decoded == null) return null; // undecodable frame — main side acks it
+        currentYPlane = decoded.y;
+        width = decoded.w;
+        height = decoded.h;
+        decodedRgb = decoded.rgb;
+      } else {
+        currentYPlane = message['yBytes'] as Uint8List;
+        width = message['width'] as int;
+        height = message['height'] as int;
+      }
       final motionThreshold = message['motionThreshold'] as double? ?? 8.0;
       final personConfidenceThreshold = message['personConfidenceThreshold'] as double? ?? 0.5;
       final fireConfidenceThreshold = message['fireConfidenceThreshold'] as double? ?? 0.5;
       final fireDetectionEnabled = message['fireDetectionEnabled'] as bool? ?? true;
       final forceFireCheck = message['forceFireCheck'] as bool? ?? false;
-      final width = message['width'] as int;
-      final height = message['height'] as int;
       final yRowStride = message['yRowStride'] as int? ?? width;
       final yPixelStride = message['yPixelStride'] as int? ?? 1;
 
@@ -1108,7 +1150,8 @@ class _MotionDetectorWorker {
         _lastModelRun = DateTime.now();
         modelsRan = true;
         try {
-          final formatGroup = message['formatGroup'] as String? ?? 'gray';
+          final formatGroup =
+              decodedRgb != null ? 'rgb888' : (message['formatGroup'] as String? ?? 'gray');
 
           // Shared decode+letterbox pass — this is the expensive part, and
           // both models below reuse it instead of each doing their own.
@@ -1125,7 +1168,7 @@ class _MotionDetectorWorker {
             uvPixelStride: message['uvPixelStride'] as int? ?? 1,
             bgraBytes: message['bgraBytes'] as Uint8List?,
             bgraRowStride: message['bgraRowStride'] as int? ?? (width * 4),
-            rgbBytes: message['rgbBytes'] as Uint8List?,
+            rgbBytes: decodedRgb ?? message['rgbBytes'] as Uint8List?,
           );
           final input = prepared.$1;
           final lb = prepared.$2;
@@ -1227,6 +1270,38 @@ class _MotionDetectorWorker {
       };
     }
     return null;
+  }
+
+  /// Decodes an encoded image (PNG/JPEG) into RGB + luma. Downscales to at
+  /// most 640px wide — the models run at 640x640 anyway, so full resolution
+  /// would only cost time. Returns null if the bytes aren't a valid image.
+  ({Uint8List y, Uint8List rgb, int w, int h})? _decodeEncodedFrame(Uint8List encoded) {
+    try {
+      var image = img.decodeImage(encoded);
+      if (image == null) return null;
+      const maxWidth = 640;
+      if (image.width > maxWidth) {
+        image = img.copyResize(
+          image,
+          width: maxWidth,
+          interpolation: img.Interpolation.nearest,
+        );
+      }
+      final w = image.width;
+      final h = image.height;
+      final rgb = image.getBytes(order: img.ChannelOrder.rgb);
+      if (rgb.length < w * h * 3) return null;
+
+      final y = Uint8List(w * h);
+      for (int i = 0, j = 0; i < y.length; i++, j += 3) {
+        // Integer BT.601 luma: (77R + 150G + 29B) / 256
+        y[i] = (rgb[j] * 77 + rgb[j + 1] * 150 + rgb[j + 2] * 29) >> 8;
+      }
+      return (y: y, rgb: rgb, w: w, h: h);
+    } catch (e) {
+      print('⚠️ [Worker] could not decode snapshot: $e');
+      return null;
+    }
   }
 
   /// Mean absolute luma difference (0-255) inside [bbox] (normalized coords)

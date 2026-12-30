@@ -365,10 +365,13 @@ class DetectionProvider extends ChangeNotifier {
     if (!(_appState?.isHomeMode ?? true)) return;
 
     final now = DateTime.now();
-    if (now.difference(_lastFrameTime).inMilliseconds < 100) return;
+    if (now.difference(_lastFrameTime).inMilliseconds < 200) return;
     _lastFrameTime = now;
 
-    _homeModeService.detectMotionFromBytes(frameBytes, width, height);
+    // [frameBytes] is an ENCODED snapshot (PNG from VLC), not raw pixels, so it
+    // goes down the decode path. width/height are ignored: the real size is
+    // read from the decoded image.
+    _homeModeService.detectMotionFromEncoded(frameBytes);
   }
 
   void setPocketDetection(bool enabled) {
