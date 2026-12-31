@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 import '../../models/subscription_model.dart';
 import '../../providers/app_state.dart';
@@ -97,13 +98,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   title: 'Security',
                   children: [
                     ProfileMenuItem(
-                      icon: Icons.videocam_outlined,
+                      icon: LucideIcons.video,
                       label: 'Live Monitor',
                       subtitle: 'Watch your camera and detection',
                       onTap: () => _openTab('monitor'),
                     ),
                     ProfileMenuItem(
-                      icon: Icons.notifications_outlined,
+                      icon: LucideIcons.bell,
                       label: 'Alerts',
                       subtitle: 'History of detected threats',
                       color: const Color(0xFFfb923c),
@@ -111,14 +112,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       onTap: () => _openTab('alerts'),
                     ),
                     ProfileMenuItem(
-                      icon: Icons.contact_phone_outlined,
+                      icon: LucideIcons.phone,
                       label: 'Emergency Contacts',
                       subtitle: 'Who receives your alerts',
                       color: const Color(0xFF4ade80),
                       onTap: () => _open(const EmergencyContactsScreen()),
                     ),
                     ProfileMenuItem(
-                      icon: Icons.tune,
+                      icon: LucideIcons.settings,
                       label: 'Settings',
                       subtitle: 'Camera source and alert options',
                       color: const Color(0xFFa78bfa),
@@ -130,26 +131,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   title: 'Account',
                   children: [
                     ProfileMenuItem(
-                      icon: Icons.person_outline,
+                      icon: LucideIcons.user,
                       label: 'Edit Profile',
                       subtitle: 'Name, phone number and photo',
                       onTap: () => _open(const EditProfileScreen()),
                     ),
                     ProfileMenuItem(
-                      icon: Icons.workspace_premium_outlined,
+                      icon: LucideIcons.crown,
                       label: 'Plans',
                       subtitle: 'View or change your plan',
                       color: const Color(0xFFfacc15),
                       onTap: () => _openTab('upgrade'),
                     ),
                     ProfileMenuItem(
-                      icon: Icons.lock_reset,
+                      icon: LucideIcons.lock,
                       label: 'Change Password',
                       subtitle: 'Get a reset link by email',
                       onTap: () => _changePassword(user.email),
                     ),
                     ProfileMenuItem(
-                      icon: Icons.logout,
+                      icon: LucideIcons.logOut,
                       label: 'Sign Out',
                       subtitle: 'Sign out of this device',
                       color: const Color(0xFFf87171),

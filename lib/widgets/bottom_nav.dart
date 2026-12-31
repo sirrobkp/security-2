@@ -110,8 +110,14 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
       builder: (context, appState, child) {
         final int alertCount = appState.unreadAlertCount;
         
-        return Container(
-          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        // SafeArea keeps the bar above the phone's own controls: Android's
+        // back/home buttons or gesture bar, and the iPhone home indicator.
+        // `minimum` keeps a small gap on phones that have neither.
+        return SafeArea(
+          top: false,
+          minimum: const EdgeInsets.only(bottom: 8),
+          child: Container(
+          margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(32),
             boxShadow: [
@@ -219,6 +225,7 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
               ),
             ),
           ),
+        ),
         );
       },
     );
