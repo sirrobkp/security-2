@@ -19,6 +19,7 @@ class SubscriptionProvider extends ChangeNotifier {
     databaseId: 'nixx', // Your designated database ID
   );
   bool _isProcessing = false;
+  String? _loadedUserId;
   String? _errorMessage;
   SubscriptionModel? _currentSubscription;
 
@@ -230,6 +231,12 @@ class SubscriptionProvider extends ChangeNotifier {
 
   // PROTECTED AGAINST PIGEON TYPE CAST ERRORS
   Future<void> loadSubscription(String userId) async {
+    if (_loadedUserId != userId) {
+      // A different account signed in: forget the previous one's plan.
+      _loadedUserId = userId;
+      _currentSubscription = null;
+      _latestRequest = null;
+    }
     try {
       print('📦 Loading subscription for user: $userId');
 

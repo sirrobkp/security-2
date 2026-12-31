@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import '../../providers/auth_provider.dart';
+import '../../widgets/auth/auth_error_banner.dart';
 import '../../widgets/auth/auth_gradient_button.dart';
 import '../../widgets/auth/auth_text_field.dart';
-import 'login_screen.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -17,6 +17,14 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   bool _isSent = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<AuthProvider>().clearError();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +46,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             child: SafeArea(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(24),
-                child: Column(
+                child: Form(
+                  key: _formKey,
+                  child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const SizedBox(height: 20),
@@ -153,7 +163,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              'Check your email for password reset instructions',
+                              'If an account exists for that email, a reset link is on its way. Check your spam folder too.',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 color: Colors.white.withOpacity(0.8),
@@ -164,29 +174,28 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                             AuthGradientButton(
                               text: 'Back to Login',
                               onPressed: () {
-                                Navigator.pushReplacement(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) => const LoginScreen(),
-                                  ),
-                                );
+                                Navigator.pop(context);
                               },
                             ),
                           ],
                         ),
                       ),
                     ] else ...[
+                      if (authProvider.errorMessage != null)
+                        AuthErrorBanner(message: authProvider.errorMessage!),
+
                       // Email Field
                       AuthTextField(
                         controller: _emailController,
                         label: 'Email',
                         icon: Icons.email_outlined,
+                        keyboardType: TextInputType.emailAddress,
                         validator: (value) {
                           if (value == null || value.isEmpty) {
                             return 'Please enter your email';
                           }
-                          if (!value.contains('@')) {
-                            return 'Invalid email format';
+                          if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(value.trim())) {
+                            return 'Enter a valid email, like name@example.com';
                           }
                           return null;
                         },
@@ -218,12 +227,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                       Center(
                         child: TextButton(
                           onPressed: () {
-                            Navigator.pushReplacement(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => const LoginScreen(),
-                              ),
-                            );
+                            Navigator.pop(context);
                           },
                           child: const Text(
                             'Back to Login',
@@ -236,6 +240,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                       ),
                     ],
                   ],
+                ),
                 ),
               ),
             ),

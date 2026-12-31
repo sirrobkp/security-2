@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import '../../providers/auth_provider.dart';
+import '../../widgets/auth/auth_error_banner.dart';
 import '../../widgets/auth/auth_gradient_button.dart';
 import '../../widgets/auth/auth_text_field.dart';
 import 'login_screen.dart';
@@ -21,6 +22,14 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final _confirmPasswordController = TextEditingController();
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<AuthProvider>().clearError();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -44,6 +53,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                 padding: const EdgeInsets.all(24),
                 child: Form(
                   key: _formKey,
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -124,33 +134,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                       const SizedBox(height: 32),
 
                       // Error Message
-                      if (authProvider.errorMessage != null) ...[
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFef4444).withOpacity(0.1),
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.error_outline,
-                                color: Color(0xFFf87171),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  authProvider.errorMessage!,
-                                  style: const TextStyle(
-                                    color: Color(0xFFf87171),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                      ],
+                      if (authProvider.errorMessage != null)
+                        AuthErrorBanner(message: authProvider.errorMessage!),
 
                       // Name Field
                       AuthTextField(
@@ -158,7 +143,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         label: 'Full Name',
                         icon: Icons.person_outline,
                         validator: (value) {
-                          if (value == null || value.isEmpty) {
+                          if (value == null || value.trim().isEmpty) {
                             return 'Please enter your name';
                           }
                           return null;
@@ -171,12 +156,13 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         controller: _emailController,
                         label: 'Email',
                         icon: Icons.email_outlined,
+                        keyboardType: TextInputType.emailAddress,
                         validator: (value) {
                           if (value == null || value.isEmpty) {
                             return 'Please enter your email';
                           }
-                          if (!value.contains('@')) {
-                            return 'Invalid email format';
+                          if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(value.trim())) {
+                            return 'Enter a valid email, like name@example.com';
                           }
                           return null;
                         },
@@ -206,7 +192,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                           if (value == null || value.isEmpty) {
                             return 'Please enter a password';
                           }
-                          if (value.length < 6) {
+                          if (value.trim().length < 6) {
                             return 'Password must be at least 6 characters';
                           }
                           return null;
@@ -248,15 +234,22 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         isLoading: authProvider.isLoading,
                         onPressed: () async {
                           if (_formKey.currentState!.validate() && !authProvider.isLoading) {
+                            FocusScope.of(context).unfocus();
+                            final navigator = Navigator.of(context);
+                            final messenger = ScaffoldMessenger.of(context);
+                            final name = _nameController.text.trim();
                             final success = await authProvider.signUp(
                               email: _emailController.text.trim(),
                               password: _passwordController.text.trim(),
-                              displayName: _nameController.text.trim(),
+                              displayName: name,
                             );
-                            
-                            if (success && mounted) {
-                              // DON'T navigate manually - AuthWrapper will handle it
-                              print('✅ Signup successful, AuthWrapper will show subscription guard');
+                            if (success) {
+                              // The root now shows plan selection for the new account.
+                              navigator.popUntil((route) => route.isFirst);
+                              messenger.showSnackBar(SnackBar(
+                                content: Text('Welcome, $name! Your account is ready. Choose a plan to continue.'),
+                                backgroundColor: const Color(0xFF16a34a),
+                              ));
                             }
                           }
                         },),
@@ -275,12 +268,16 @@ class _SignUpScreenState extends State<SignUpScreen> {
                           ),
                           GestureDetector(
                             onTap: () {
-                              Navigator.pushReplacement(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (context) => const LoginScreen(),
-                                ),
-                              );
+                              if (Navigator.canPop(context)) {
+                                Navigator.pop(context);
+                              } else {
+                                Navigator.pushReplacement(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (context) => const LoginScreen(),
+                                  ),
+                                );
+                              }
                             },
                             child: Container(
                               padding: const EdgeInsets.symmetric(

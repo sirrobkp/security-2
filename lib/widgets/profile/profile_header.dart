@@ -1,247 +1,104 @@
 import 'package:flutter/material.dart';
 
+/// Centered avatar, name, email and a label naming the active plan.
 class ProfileHeader extends StatelessWidget {
-  final String name;
-  final String email;
-  final String? photoURL;
-  final bool isSubscribed;
-  final DateTime? subscriptionExpiry;
-  final int maxCameras;
-  final String tierName;
-  final VoidCallback onEditPressed;
-
   const ProfileHeader({
     super.key,
     required this.name,
     required this.email,
-    this.photoURL,
-    required this.isSubscribed,
-    this.subscriptionExpiry,
-    required this.maxCameras,
-    required this.tierName,
+    required this.photoURL,
+    required this.planName,
     required this.onEditPressed,
   });
 
+  final String name;
+  final String email;
+  final String? photoURL;
+
+  /// Null when there is no active plan.
+  final String? planName;
+  final VoidCallback onEditPressed;
+
   @override
   Widget build(BuildContext context) {
-    // Safe initialization with null checks
-    final String displayName = name.isNotEmpty ? name : 'User';
-    final String displayEmail = email.isNotEmpty ? email : 'No email';
-    final String initial = displayName.isNotEmpty ? displayName[0].toUpperCase() : 'U';
-
-    return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: const Color(0xFF111827).withOpacity(0.5),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: Colors.white.withOpacity(0.05),
-        ),
-      ),
-      child: Row(
-        children: [
-          // Profile Image
-          Container(
-            width: 80,
-            height: 80,
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFF3b82f6), Color(0xFF2563eb)],
-              ),
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF3b82f6).withOpacity(0.3),
-                  blurRadius: 15,
-                  offset: const Offset(0, 5),
-                ),
-              ],
-            ),
-            child: Center(
-              child: (photoURL != null && photoURL!.isNotEmpty)
-                  ? ClipOval(
-                      child: Image.network(
-                        photoURL!,
-                        width: 74,
-                        height: 74,
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) {
-                          print('❌ Failed to load profile image: $error');
-                          return Text(
-                            initial,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 32,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          );
-                        },
-                      ),
-                    )
-                  : Text(
-                      initial,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 32,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-            ),
-          ),
-          const SizedBox(width: 16),
-          
-          // User Info
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  displayName,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  displayEmail,
-                  style: TextStyle(
-                    color: Colors.white.withOpacity(0.6),
-                    fontSize: 14,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 8),
-                if (isSubscribed) ...[
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: _getTierColors(tierName),
-                      ),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _getTierIcon(tierName),
-                          color: Colors.white,
-                          size: 12,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          maxCameras > 0 ? '$tierName • Subscribed' : tierName,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (subscriptionExpiry != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      'Active until ${_formatDate(subscriptionExpiry!)}',
-                      style: TextStyle(
-                        color: Colors.white.withOpacity(0.4),
-                        fontSize: 10,
-                      ),
-                    ),
-                  ],
-                ] else ...[
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFef4444).withOpacity(0.2),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.warning,
-                          color: Color(0xFFf87171),
-                          size: 12,
-                        ),
-                        SizedBox(width: 4),
-                        Text(
-                          'Not Subscribed',
-                          style: TextStyle(
-                            color: Color(0xFFf87171),
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          
-          // Edit Button
-          Container(
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: IconButton(
-              onPressed: onEditPressed,
-              icon: const Icon(
-                Icons.edit,
-                color: Color(0xFF60a5fa),
-                size: 20,
-              ),
-            ),
-          ),
-        ],
+    final initial = name.isNotEmpty ? name[0].toUpperCase() : 'U';
+    final active = planName != null;
+    final accent = active ? const Color(0xFF4ade80) : const Color(0xFFfb923c);
+    final fallback = Center(
+      child: Text(
+        initial,
+        style: const TextStyle(color: Colors.white, fontSize: 36, fontWeight: FontWeight.bold),
       ),
     );
-  }
 
-  String _formatDate(DateTime date) {
-    try {
-      return '${date.day}/${date.month}/${date.year}';
-    } catch (e) {
-      return 'Invalid date';
-    }
-  }
-
-  List<Color> _getTierColors(String tier) {
-    switch (tier) {
-      case 'BASIC':
-        return const [Color(0xFF3b82f6), Color(0xFF2563eb)];
-      case 'PRO':
-        return const [Color(0xFFa855f7), Color(0xFF9333ea)];
-      case 'ENTERPRISE':
-        return const [Color(0xFFf97316), Color(0xFFea580c)];
-      default:
-        return const [Color(0xFF22c55e), Color(0xFF16a34a)];
-    }
-  }
-
-  IconData _getTierIcon(String tier) {
-    switch (tier) {
-      case 'BASIC':
-        return Icons.star_outline;
-      case 'PRO':
-        return Icons.star_half;
-      case 'ENTERPRISE':
-        return Icons.star;
-      default:
-        return Icons.check_circle;
-    }
+    return Column(
+      children: [
+        Stack(
+          children: [
+            Container(
+              width: 104,
+              height: 104,
+              padding: const EdgeInsets.all(3),
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(colors: [Color(0xFF60a5fa), Color(0xFF7C3AED)]),
+              ),
+              child: ClipOval(
+                child: Container(
+                  color: const Color(0xFF1e3a8a),
+                  child: (photoURL != null && photoURL!.isNotEmpty)
+                      ? Image.network(photoURL!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => fallback)
+                      : fallback,
+                ),
+              ),
+            ),
+            Positioned(
+              right: 0,
+              bottom: 0,
+              child: Material(
+                color: const Color(0xFF3b82f6),
+                shape: const CircleBorder(),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: onEditPressed,
+                  child: const Padding(
+                    padding: EdgeInsets.all(8),
+                    child: Icon(Icons.edit, size: 16, color: Colors.white),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Text(
+          name,
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 4),
+        Text(email, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60, fontSize: 14)),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: accent.withOpacity(0.14),
+            borderRadius: BorderRadius.circular(30),
+            border: Border.all(color: accent.withOpacity(0.5)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(active ? Icons.verified : Icons.lock_outline, size: 16, color: accent),
+              const SizedBox(width: 6),
+              Text(
+                active ? '$planName plan' : 'No active plan',
+                style: TextStyle(color: accent, fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }

@@ -43,6 +43,12 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  /// Plan fields are left out: only an admin may write them, and the Firestore
+  /// rules reject the whole document if a new user includes them.
+  Map<String, dynamic> _newUserDocument(UserModel user) => user.toJson()
+    ..remove('isSubscribed')
+    ..remove('subscriptionExpiry');
+
   // Initialize auth state
   Future<void> checkAuthState() async {
     _isLoading = true;
@@ -131,7 +137,7 @@ class AuthProvider extends ChangeNotifier {
           await _firestore
               .collection('users')
               .doc(uid)
-              .set(newUser.toJson());
+              .set(_newUserDocument(newUser));
           
           _currentUser = newUser;
           _isAuthenticated = true;
@@ -228,7 +234,7 @@ class AuthProvider extends ChangeNotifier {
           await _firestore
               .collection('users')
               .doc(userCredential.user!.uid)
-              .set(newUser.toJson());
+              .set(_newUserDocument(newUser));
           
           print('✅ Firestore write successful on attempt ${i + 1}');
           firestoreSuccess = true;
@@ -310,7 +316,7 @@ class AuthProvider extends ChangeNotifier {
             await _firestore
                 .collection('users')
                 .doc(user.uid)
-                .set(newUser.toJson());
+                .set(_newUserDocument(newUser));
             print('✅ Recovery: Firestore write successful');
           } catch (firestoreError) {
             print('⚠️ Recovery: Firestore write failed: $firestoreError');
@@ -538,10 +544,13 @@ class AuthProvider extends ChangeNotifier {
       await _auth.sendPasswordResetEmail(email: email);
       return true;
     } on FirebaseAuthException catch (e) {
+      // Don't reveal whether an address is registered.
+      if (e.code == 'user-not-found') return true;
       _errorMessage = _getErrorMessage(e.code);
       return false;
     } catch (e) {
-      _errorMessage = e.toString();
+      print('❌ Password reset error: $e');
+      _errorMessage = 'We could not send the reset email. Please try again.';
       return false;
     } finally {
       _isLoading = false;
@@ -562,24 +571,29 @@ class AuthProvider extends ChangeNotifier {
   // Helper for error messages
   String _getErrorMessage(String code) {
     switch (code) {
-      case 'user-not-found':
-        return 'No user found with this email';
+      // Current Firebase projects report a wrong password OR unknown email as
+      // "invalid-credential".
+      case 'invalid-credential':
+      case 'INVALID_LOGIN_CREDENTIALS':
       case 'wrong-password':
-        return 'Wrong password';
+      case 'user-not-found':
+        return 'Incorrect email or password. Please try again.';
       case 'invalid-email':
-        return 'Invalid email address';
+        return 'That email address is not valid.';
       case 'user-disabled':
-        return 'This account has been disabled';
+        return 'This account has been disabled. Please contact support.';
       case 'email-already-in-use':
-        return 'Email already registered';
+        return 'An account with this email already exists. Sign in instead.';
       case 'weak-password':
-        return 'Password is too weak';
+        return 'Choose a stronger password with at least 6 characters.';
+      case 'operation-not-allowed':
+        return 'Email sign-in is not available right now.';
       case 'network-request-failed':
-        return 'Network error. Check your connection.';
+        return 'No internet connection. Check your network and try again.';
       case 'too-many-requests':
-        return 'Too many attempts. Try again later.';
+        return 'Too many attempts. Please wait a few minutes and try again.';
       default:
-        return 'Authentication failed. Please try again.';
+        return 'Something went wrong ($code). Please try again.';
     }
   }
 

@@ -5,6 +5,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../../providers/auth_provider.dart';
 import 'signup_screen.dart';
 import 'forgot_password_screen.dart';
+import '../../widgets/auth/auth_error_banner.dart';
 import '../../widgets/auth/auth_gradient_button.dart';
 import '../../widgets/auth/auth_text_field.dart';
 
@@ -60,6 +61,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       child: IntrinsicHeight(
                         child: Form(
                           key: _formKey,
+                          autovalidateMode: AutovalidateMode.onUserInteraction,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -123,63 +125,21 @@ class _LoginScreenState extends State<LoginScreen> {
                               const SizedBox(height: 48),
 
                               // Error Message with more descriptive text
-                              if (authProvider.errorMessage != null) ...[
-                                Container(
-                                  padding: const EdgeInsets.all(16),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFef4444).withOpacity(0.1),
-                                    borderRadius: BorderRadius.circular(16),
-                                    border: Border.all(
-                                      color: const Color(0xFFef4444).withOpacity(0.3),
-                                    ),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      const Icon(
-                                        Icons.error_outline,
-                                        color: Color(0xFFf87171),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            const Text(
-                                              'Authentication Error',
-                                              style: TextStyle(
-                                                color: Color(0xFFf87171),
-                                                fontSize: 14,
-                                                fontWeight: FontWeight.bold,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 4),
-                                            Text(
-                                              authProvider.errorMessage!,
-                                              style: const TextStyle(
-                                                color: Color(0xFFf87171),
-                                                fontSize: 13,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(height: 20),
-                              ],
+                              if (authProvider.errorMessage != null)
+                                AuthErrorBanner(message: authProvider.errorMessage!),
 
                               // Email Field
                               AuthTextField(
                                 controller: _emailController,
                                 label: 'Email',
                                 icon: Icons.email_outlined,
+                        keyboardType: TextInputType.emailAddress,
                                 validator: (value) {
                                   if (value == null || value.isEmpty) {
                                     return 'Please enter your email';
                                   }
-                                  if (!value.contains('@') || !value.contains('.')) {
-                                    return 'Invalid email format';
+                                  if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(value.trim())) {
+                                    return 'Enter a valid email, like name@example.com';
                                   }
                                   return null;
                                 },
@@ -209,9 +169,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                   if (value == null || value.isEmpty) {
                                     return 'Please enter your password';
                                   }
-                                  if (value.length < 6) {
-                                    return 'Password must be at least 6 characters';
-                                  }
                                   return null;
                                 },
                               ),
@@ -221,13 +178,15 @@ class _LoginScreenState extends State<LoginScreen> {
                               Align(
                                 alignment: Alignment.centerRight,
                                 child: TextButton(
-                                  onPressed: () {
-                                    Navigator.push(
+                                  onPressed: () async {
+                                    authProvider.clearError();
+                                    await Navigator.push(
                                       context,
                                       MaterialPageRoute(
                                         builder: (context) => const ForgotPasswordScreen(),
                                       ),
                                     );
+                                    authProvider.clearError();
                                   },
                                   style: TextButton.styleFrom(
                                     foregroundColor: const Color(0xFF60a5fa),
@@ -243,15 +202,14 @@ class _LoginScreenState extends State<LoginScreen> {
                                 isLoading: authProvider.isLoading,
                                 onPressed: () async {
                                   if (_formKey.currentState!.validate() && !authProvider.isLoading) {
+                                    FocusScope.of(context).unfocus();
+                                    final navigator = Navigator.of(context);
                                     final success = await authProvider.signIn(
                                       email: _emailController.text.trim(),
                                       password: _passwordController.text.trim(),
                                     );
-                                    
-                                    if (success && mounted) {
-                                      // DON'T navigate manually - AuthWrapper will handle it
-                                      print('✅ Login successful, AuthWrapper will show home');
-                                    }
+                                    // Back to the root, which shows the app once signed in.
+                                    if (success) navigator.popUntil((route) => route.isFirst);
                                   }
                                 },
                               ),
@@ -269,13 +227,15 @@ class _LoginScreenState extends State<LoginScreen> {
                                     ),
                                   ),
                                   GestureDetector(
-                                    onTap: () {
-                                      Navigator.push(
+                                    onTap: () async {
+                                      authProvider.clearError();
+                                      await Navigator.push(
                                         context,
                                         MaterialPageRoute(
                                           builder: (context) => const SignUpScreen(),
                                         ),
                                       );
+                                      authProvider.clearError();
                                     },
                                     child: Container(
                                       padding: const EdgeInsets.symmetric(

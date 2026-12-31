@@ -204,7 +204,9 @@ class _AuthWrapperState extends State<AuthWrapper> {
     final loaderProvider = Provider.of<LoaderProvider>(context);
     
     // Show loader during initialization OR while subscription is still loading
-    if (_isInitializing || authProvider.isLoading || !loaderProvider.isComplete) {
+    // Not tied to authProvider.isLoading: swapping the login screen for the
+    // loader during a request would wipe what was typed and the error message.
+    if (_isInitializing || !loaderProvider.isComplete) {
       return const FirebaseLoader();
     }
     

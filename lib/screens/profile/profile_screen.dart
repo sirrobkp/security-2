@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:image_picker/image_picker.dart';
+import '../../models/subscription_model.dart';
+import '../../providers/app_state.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/subscription_provider.dart';
 import '../../widgets/profile/profile_header.dart';
 import '../../widgets/profile/profile_menu_item.dart';
 import 'edit_profile_screen.dart';
+import 'emergency_contacts_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -18,337 +20,247 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   void initState() {
     super.initState();
-    _refreshSubscription();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _refresh());
   }
 
-  Future<void> _refreshSubscription() async {
-    final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    final subProvider = Provider.of<SubscriptionProvider>(context, listen: false);
-    
-    if (authProvider.isAuthenticated) {
-      await subProvider.loadSubscription(authProvider.currentUser!.uid);
-    }
+  Future<void> _refresh() async {
+    if (!mounted) return;
+    final user = context.read<AuthProvider>().currentUser;
+    if (user == null) return;
+    final subscriptions = context.read<SubscriptionProvider>();
+    await subscriptions.loadSubscription(user.uid);
+    await subscriptions.loadLatestRequest(user.uid);
+  }
+
+  /// Switches the home screen to one of its tabs and closes the profile.
+  void _openTab(String tab) {
+    context.read<AppState>().setActiveTab(tab);
+    Navigator.of(context).popUntil((route) => route.isFirst);
+  }
+
+  Future<void> _open(Widget page) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+    await _refresh();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Consumer2<AuthProvider, SubscriptionProvider>(
-      builder: (context, authProvider, subscriptionProvider, child) {
-        final user = authProvider.currentUser;
-        
-        if (user == null) {
-          return const SizedBox.shrink();
-        }
+    final user = context.watch<AuthProvider>().currentUser;
+    final subscriptions = context.watch<SubscriptionProvider>();
+    final unread = context.watch<AppState>().unreadAlertCount;
 
-        return Scaffold(
-          body: Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Color(0xFF0a0e1a),
-                  Color(0xFF111827),
-                ],
-              ),
-            ),
-            child: SafeArea(
-              child: RefreshIndicator(
-                onRefresh: _refreshSubscription,
-                color: const Color(0xFF3b82f6),
-                backgroundColor: const Color(0xFF1f2937),
-                child: SingleChildScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    children: [
-                      // Custom App Bar with Back Button and Refresh
-                      Row(
-                        children: [
-                          IconButton(
-                            onPressed: () => Navigator.pop(context),
-                            icon: Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.1),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: const Icon(
-                                Icons.arrow_back,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          const Text(
-                            'Profile',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 24,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const Spacer(),
-                          IconButton(
-                            onPressed: _refreshSubscription,
-                            icon: Icon(
-                              Icons.refresh,
-                              color: Colors.white.withOpacity(0.7),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 20),
+    if (user == null) return const SizedBox.shrink();
 
-                      // Profile Header
-                      ProfileHeader(
-                        name: user.displayName ?? 'User',
-                        email: user.email,
-                        photoURL: user.photoURL,
-                        isSubscribed: subscriptionProvider.hasActiveSubscription,
-                        subscriptionExpiry: subscriptionProvider.currentSubscription?.expiryDate,
-                        maxCameras: subscriptionProvider.maxAllowedCameras, // This is correct
-                        tierName: _getTierName(subscriptionProvider.maxAllowedCameras), // This is correct
-                        onEditPressed: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => const EditProfileScreen(),
-                            ),
-                          ).then((_) => _refreshSubscription());
-                        },
-                      ),
-                      const SizedBox(height: 24),
+    final plan = subscriptions.hasActiveSubscription ? subscriptions.currentSubscription : null;
+    final name = (user.displayName?.trim().isNotEmpty ?? false) ? user.displayName!.trim() : 'User';
 
-                      // Subscription Status Card
-                      Container(
-                        padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: subscriptionProvider.hasActiveSubscription
-                                ? [const Color(0xFF22c55e), const Color(0xFF16a34a)]
-                                : [const Color(0xFFf97316), const Color(0xFFea580c)],
-                          ),
-                          borderRadius: BorderRadius.circular(24),
-                          boxShadow: [
-                            BoxShadow(
-                              color: (subscriptionProvider.hasActiveSubscription
-                                  ? const Color(0xFF22c55e)
-                                  : const Color(0xFFf97316))
-                                  .withOpacity(0.3),
-                              blurRadius: 20,
-                              offset: const Offset(0, 10),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          children: [
-                            Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.all(12),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withOpacity(0.2),
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                  child: Icon(
-                                    subscriptionProvider.hasActiveSubscription
-                                        ? Icons.verified
-                                        : Icons.warning,
-                                    color: Colors.white,
-                                    size: 24,
-                                  ),
-                                ),
-                                const SizedBox(width: 16),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        subscriptionProvider.hasActiveSubscription
-                                            ? '${_getTierName(subscriptionProvider.maxAllowedCameras)} ACTIVE'
-                                            : 'No Active Subscription',
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                      if (subscriptionProvider.hasActiveSubscription) ...[
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          'Premium Customer',
-                                          style: TextStyle(
-                                            color: Colors.white.withOpacity(0.9),
-                                            fontSize: 12,
-                                          ),
-                                        ),
-                                        if (subscriptionProvider.currentSubscription?.expiryDate != null)
-                                          Text(
-                                            'Expires: ${_formatDate(subscriptionProvider.currentSubscription!.expiryDate)}',
-                                            style: TextStyle(
-                                              color: Colors.white.withOpacity(0.9),
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Color(0xFF172554), Color(0xFF0a0e1a), Color(0xFF0a0e1a)],
+          ),
+        ),
+        child: SafeArea(
+          child: RefreshIndicator(
+            onRefresh: _refresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+              children: [
+                Row(
+                  children: [
+                    if (Navigator.canPop(context))
+                      IconButton(
+                        tooltip: 'Back',
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.arrow_back, color: Colors.white),
                       ),
-                      const SizedBox(height: 24),
-
-                      // Menu Items
-                      Container(
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF111827).withOpacity(0.5),
-                          borderRadius: BorderRadius.circular(24),
-                          border: Border.all(
-                            color: Colors.white.withOpacity(0.05),
-                          ),
-                        ),
-                        child: Column(
-                          children: [
-                            ProfileMenuItem(
-                              icon: Icons.person_outline,
-                              label: 'Edit Profile',
-                              onTap: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) => const EditProfileScreen(),
-                                  ),
-                                ).then((_) => _refreshSubscription());
-                              },
-                            ),
-                            ProfileMenuItem(
-                              icon: Icons.notifications_outlined,
-                              label: 'Emergency Contacts',
-                              onTap: () {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Coming soon!'),
-                                    backgroundColor: Color(0xFFf97316),
-                                  ),
-                                );
-                              },
-                            ),
-                            ProfileMenuItem(
-                              icon: Icons.security_outlined,
-                              label: 'Security Settings',
-                              onTap: () {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Coming soon!'),
-                                    backgroundColor: Color(0xFFf97316),
-                                  ),
-                                );
-                              },
-                            ),
-                            ProfileMenuItem(
-                              icon: Icons.history_outlined,
-                              label: 'Alert History',
-                              onTap: () {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Coming soon!'),
-                                    backgroundColor: Color(0xFFf97316),
-                                  ),
-                                );
-                              },
-                            ),
-                            ProfileMenuItem(
-                              icon: Icons.help_outline,
-                              label: 'Help & Support',
-                              onTap: () {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Coming soon!'),
-                                    backgroundColor: Color(0xFFf97316),
-                                  ),
-                                );
-                              },
-                            ),
-                            ProfileMenuItem(
-                              icon: Icons.logout,
-                              label: 'Sign Out',
-                              isDestructive: true,
-                              onTap: () async {
-                                final confirm = await _showLogoutDialog(context);
-                                if (confirm) {
-                                  await authProvider.signOut();
-                                  if (context.mounted) {
-                                    Navigator.pushReplacementNamed(context, '/');
-                                  }
-                                }
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+                    const SizedBox(width: 8),
+                    const Text('Profile', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
+                  ],
                 ),
-              ),
+                const SizedBox(height: 16),
+                ProfileHeader(
+                  name: name,
+                  email: user.email,
+                  photoURL: user.photoURL,
+                  planName: plan?.displayName,
+                  onEditPressed: () => _open(const EditProfileScreen()),
+                ),
+                const SizedBox(height: 22),
+                _planCard(plan, subscriptions),
+                const SizedBox(height: 22),
+                ProfileMenuSection(
+                  title: 'Security',
+                  children: [
+                    ProfileMenuItem(
+                      icon: Icons.videocam_outlined,
+                      label: 'Live Monitor',
+                      subtitle: 'Watch your camera and detection',
+                      onTap: () => _openTab('monitor'),
+                    ),
+                    ProfileMenuItem(
+                      icon: Icons.notifications_outlined,
+                      label: 'Alerts',
+                      subtitle: 'History of detected threats',
+                      color: const Color(0xFFfb923c),
+                      badge: unread,
+                      onTap: () => _openTab('alerts'),
+                    ),
+                    ProfileMenuItem(
+                      icon: Icons.contact_phone_outlined,
+                      label: 'Emergency Contacts',
+                      subtitle: 'Who receives your alerts',
+                      color: const Color(0xFF4ade80),
+                      onTap: () => _open(const EmergencyContactsScreen()),
+                    ),
+                    ProfileMenuItem(
+                      icon: Icons.tune,
+                      label: 'Settings',
+                      subtitle: 'Camera source and alert options',
+                      color: const Color(0xFFa78bfa),
+                      onTap: () => _openTab('settings'),
+                    ),
+                  ],
+                ),
+                ProfileMenuSection(
+                  title: 'Account',
+                  children: [
+                    ProfileMenuItem(
+                      icon: Icons.person_outline,
+                      label: 'Edit Profile',
+                      subtitle: 'Name, phone number and photo',
+                      onTap: () => _open(const EditProfileScreen()),
+                    ),
+                    ProfileMenuItem(
+                      icon: Icons.workspace_premium_outlined,
+                      label: 'Plans',
+                      subtitle: 'View or change your plan',
+                      color: const Color(0xFFfacc15),
+                      onTap: () => _openTab('upgrade'),
+                    ),
+                    ProfileMenuItem(
+                      icon: Icons.lock_reset,
+                      label: 'Change Password',
+                      subtitle: 'Get a reset link by email',
+                      onTap: () => _changePassword(user.email),
+                    ),
+                    ProfileMenuItem(
+                      icon: Icons.logout,
+                      label: 'Sign Out',
+                      subtitle: 'Sign out of this device',
+                      color: const Color(0xFFf87171),
+                      onTap: _signOut,
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 
-  String _formatDate(DateTime date) {
-    return '${date.day}/${date.month}/${date.year}';
-  }
+  Widget _planCard(SubscriptionModel? plan, SubscriptionProvider subscriptions) {
+    final pending = subscriptions.pendingRequest;
+    final String title;
+    final String detail;
+    double? remaining;
 
-  String _getTierName(int maxCameras) {
-    switch (maxCameras) {
-      case 1:
-        return 'BASIC';
-      case 4:
-        return 'PRO';
-      case 8:
-        return 'ENTERPRISE';
-      default:
-        return 'FREE';
+    if (plan != null) {
+      final days = (plan.expiryDate.difference(DateTime.now()).inHours / 24).ceil();
+      final cameras = plan.maxCameras == 1 ? '1 camera' : '${plan.maxCameras} cameras';
+      final date = '${plan.expiryDate.day}/${plan.expiryDate.month}/${plan.expiryDate.year}';
+      title = '${plan.displayName} plan';
+      detail = '$cameras · $days ${days == 1 ? 'day' : 'days'} left · until $date';
+      remaining = (days / 30).clamp(0.0, 1.0).toDouble();
+    } else {
+      title = 'No active plan';
+      detail = 'Choose a plan to use the app.';
     }
-  }
 
-  Future<bool> _showLogoutDialog(BuildContext context) async {
-    return await showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF1f2937),
-        title: const Text(
-          'Sign Out',
-          style: TextStyle(color: Colors.white),
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        gradient: LinearGradient(
+          colors: plan != null
+              ? const [Color(0xFF2563eb), Color(0xFF7C3AED)]
+              : const [Color(0xFFea580c), Color(0xFFc2410c)],
         ),
-        content: Text(
-          'Are you sure you want to sign out?',
-          style: TextStyle(color: Colors.white.withOpacity(0.8)),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text(
-              'Cancel',
-              style: TextStyle(color: Color(0xFF9ca3af)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('CURRENT SUBSCRIPTION',
+              style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 1.2)),
+          const SizedBox(height: 8),
+          Text(title, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          Text(detail, style: const TextStyle(color: Colors.white, fontSize: 13)),
+          if (remaining != null) ...[
+            const SizedBox(height: 14),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: LinearProgressIndicator(
+                value: remaining,
+                minHeight: 6,
+                color: Colors.white,
+                backgroundColor: Colors.white24,
+              ),
             ),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFef4444),
+          ],
+          if (pending != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Payment for the ${SubscriptionModel.nameOf(pending.tier)} plan is awaiting confirmation.',
+              style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
             ),
-            child: const Text('Sign Out'),
-          ),
+          ],
         ],
       ),
-    ) ??
-    false;
+    );
+  }
+
+  Future<void> _changePassword(String email) async {
+    final send = await _confirm('Change password', 'Send a password reset link to $email?', 'Send link');
+    if (!send || !mounted) return;
+    final auth = context.read<AuthProvider>();
+    final messenger = ScaffoldMessenger.of(context);
+    final sent = await auth.resetPassword(email);
+    messenger.showSnackBar(SnackBar(
+      content: Text(sent ? 'Reset link sent. Check your email.' : auth.errorMessage ?? 'Could not send the email.'),
+      backgroundColor: sent ? const Color(0xFF16a34a) : const Color(0xFFdc2626),
+    ));
+  }
+
+  Future<void> _signOut() async {
+    final yes = await _confirm('Sign out', 'Are you sure you want to sign out?', 'Sign Out');
+    if (!yes || !mounted) return;
+    final auth = context.read<AuthProvider>();
+    final navigator = Navigator.of(context);
+    context.read<AppState>().setActiveTab('monitor');
+    await auth.signOut();
+    navigator.popUntil((route) => route.isFirst);
+  }
+
+  Future<bool> _confirm(String title, String message, String action) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF1f2937),
+        title: Text(title, style: const TextStyle(color: Colors.white)),
+        content: Text(message, style: const TextStyle(color: Colors.white70)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: Text(action)),
+        ],
+      ),
+    );
+    return result ?? false;
   }
 }
