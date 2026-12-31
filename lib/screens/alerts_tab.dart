@@ -243,6 +243,10 @@ class _AlertsTabState extends State<AlertsTab> {
                   ),
                 ),
               ),
+            // Lets the last alert scroll clear of the floating bar.
+            SliverToBoxAdapter(
+              child: SizedBox(height: MediaQuery.of(context).padding.bottom),
+            ),
           ],
         );
       },

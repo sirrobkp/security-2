@@ -236,9 +236,11 @@ class _SettingsTabState extends State<SettingsTab> {
         return tvTextScaled(
           context,
           SingleChildScrollView(
-          padding: EdgeInsets.symmetric(
-            horizontal: tvHorizontalPadding(context),
-            vertical: 20,
+          padding: EdgeInsets.fromLTRB(
+            tvHorizontalPadding(context),
+            20,
+            tvHorizontalPadding(context),
+            20 + MediaQuery.of(context).padding.bottom,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

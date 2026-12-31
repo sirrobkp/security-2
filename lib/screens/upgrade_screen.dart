@@ -30,6 +30,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
           ),
         ),
         child: SafeArea(
+          bottom: false,
           child: Column(
             children: [
               // Header
@@ -105,7 +106,7 @@ class _UpgradeScreenState extends State<UpgradeScreen> {
               // Plans List
               Expanded(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(20),
+                  padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + MediaQuery.of(context).padding.bottom),
                   child: Consumer<SubscriptionProvider>(
                     builder: (context, subProvider, _) {
                       final currentTier = subProvider.currentSubscription?.tier;

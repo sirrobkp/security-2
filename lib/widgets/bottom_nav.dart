@@ -1,3 +1,4 @@
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
@@ -110,37 +111,28 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
       builder: (context, appState, child) {
         final int alertCount = appState.unreadAlertCount;
         
-        // SafeArea keeps the bar above the phone's own controls: Android's
-        // back/home buttons or gesture bar, and the iPhone home indicator.
-        // `minimum` keeps a small gap on phones that have neither.
-        return SafeArea(
-          top: false,
-          minimum: const EdgeInsets.only(bottom: 8),
-          child: Container(
-          margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(32),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.2),
-                blurRadius: 15,
-                offset: const Offset(0, 3),
-              ),
-            ],
-          ),
+        // The phone reports how much room its own controls need. Android's
+        // buttons must be fully cleared. The iPhone home indicator is a thin
+        // line, so the bar can sit lower, inside the reported area.
+        final double inset = MediaQuery.of(context).viewPadding.bottom;
+        final bool isIOS = Theme.of(context).platform == TargetPlatform.iOS;
+        final double bottomGap = isIOS ? (inset > 0 ? inset - 14 : 12) : inset + 8;
+
+        return Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, bottomGap),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(32),
-            child: Container(
-              height: 70,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              decoration: BoxDecoration(
-                color: const Color(0xFF0a0e1a).withOpacity(0.7),
-                border: Border(
-                  top: BorderSide(
-                    color: Colors.white.withOpacity(0.08),
-                  ),
+            borderRadius: BorderRadius.circular(35),
+            child: BackdropFilter(
+              // Frosted glass: content stays faintly visible as it scrolls behind.
+              filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+              child: Container(
+                height: 70,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF111827).withOpacity(0.65),
+                  borderRadius: BorderRadius.circular(35),
+                  border: Border.all(color: Colors.white.withOpacity(0.12)),
                 ),
-              ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceAround,
                 children: List.generate(_items.length, (index) {
@@ -223,9 +215,9 @@ class _BottomNavState extends State<BottomNav> with SingleTickerProviderStateMix
                   );
                 }),
               ),
+              ),
             ),
           ),
-        ),
         );
       },
     );

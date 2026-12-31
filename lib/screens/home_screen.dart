@@ -50,6 +50,12 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Consumer2<AppState, AuthProvider>(
         builder: (context, appState, authProvider, child) {
           return Scaffold(
+            // The page runs to the bottom of the screen, behind the floating bar.
+            extendBody: true,
+            bottomNavigationBar: BottomNav(
+              activeTab: appState.activeTab,
+              onTabChange: (tab) => appState.setActiveTab(tab),
+            ),
             body: Container(
               decoration: const BoxDecoration(
                 gradient: LinearGradient(
@@ -81,11 +87,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     
                     Expanded(
                       child: _buildCurrentTab(appState.activeTab),
-                    ),
-                    
-                    BottomNav(
-                      activeTab: appState.activeTab,
-                      onTabChange: (tab) => appState.setActiveTab(tab),
                     ),
                   ],
                 ),

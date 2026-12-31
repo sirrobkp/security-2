@@ -200,6 +200,8 @@ class _MonitorTabState extends State<MonitorTab> {
               ],
             ),
           ),
+          // Nothing here scrolls, so keep the controls above the floating bar.
+          padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

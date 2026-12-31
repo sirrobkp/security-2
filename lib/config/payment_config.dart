@@ -7,9 +7,9 @@
 class PaymentConfig {
   PaymentConfig._();
 
-  static const String bankName = 'YOUR BANK NAME';
-  static const String accountName = 'YOUR ACCOUNT NAME';
-  static const String accountNumber = 'YOUR ACCOUNT NUMBER';
+  static const String bankName = 'EQUITY BANK';
+  static const String accountName = 'ROBERT KAPOLA';
+  static const String accountNumber = '3000111971099';
 
   /// Optional extra lines shown under the bank details, e.g. a branch, a SWIFT
   /// code, or a mobile-money number. Leave empty for none.
